@@ -1,4 +1,4 @@
-export type ItemStatus = 'Disponível' | 'Reservado' | 'Alugado' | 'Devolução' | 'No Atelier' | 'Na Lavanderia' | 'Quarentena';
+export type ItemStatus = 'Disponível' | 'Reservado' | 'Alugado' | 'Vendido' | 'Devolução' | 'No Atelier' | 'Na Lavanderia' | 'Quarentena';
 
 export interface Item {
     id: string;
@@ -99,6 +99,7 @@ export type EventType = string;
 
 export interface Contract {
     id: string; // e.g. #CN-2023-849
+    customId?: string;
     contractType: 'Aluguel' | 'Venda';
     clientId: string;
     clientName?: string;
@@ -109,6 +110,7 @@ export interface Contract {
     endDate: string;
     endTime?: string; // HH:mm
     totalValue: number;
+    discountAmount?: number;
     status: ContractStatus;
     statusColor: string;
     eventType: EventType;

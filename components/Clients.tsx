@@ -1,16 +1,29 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useApp } from '../contexts/AppContext';
-import { IMAGES } from '../constants';
 import ConfirmationModal from './ConfirmationModal';
+import NewAppointmentModal from './NewAppointmentModal';
 import { useToast } from '../contexts/ToastContext';
+import { usePrivacy } from '../contexts/PrivacyContext';
 import { viaCepAPI } from '../services/api';
+import { Client } from '../types';
 
 // Helper functions for masking
-const formatCPF = (v: string) => v.replace(/\D/g, '').replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d{1,2})/, '$1-$2').replace(/(-\d{2})\d+?$/, '$1');
-const formatRG = (v: string) => v.replace(/\D/g, '').replace(/(\d{2})(\d)/, '$1.$2').replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d{1})/, '$1-$2');
-const formatPhone = (v: string) => v.replace(/\D/g, '').replace(/^(\d{2})(\d)/g, '($1) $2').replace(/(\d)(\d{4})$/, '$1-$2');
-const formatCEP = (v: string) => v.replace(/\D/g, '').replace(/(\d{5})(\d)/, '$1-$2').replace(/(-\d{3})\d+?$/, '$1');
+const formatCPF = (v: string) =>
+    v.replace(/\D/g, '')
+        .replace(/(\d{3})(\d)/, '$1.$2')
+        .replace(/(\d{3})(\d)/, '$1.$2')
+        .replace(/(\d{3})(\d{1,2})/, '$1-$2')
+        .replace(/(-\d{2})\d+?$/, '$1');
 
+const formatPhone = (v: string) =>
+    v.replace(/\D/g, '')
+        .replace(/^(\d{2})(\d)/g, '($1) $2')
+        .replace(/(\d)(\d{4})$/, '$1-$2');
+
+const formatCEP = (v: string) =>
+    v.replace(/\D/g, '')
+        .replace(/(\d{5})(\d)/, '$1-$2')
+        .replace(/(-\d{3})\d+?$/, '$1');
 
 const LEGACY_FIELDS = [
     { k: 'height', l: 'Altura' },
@@ -56,21 +69,48 @@ const COMMON_FIELDS = [
     { k: 'cm', l: 'CM' },
     { k: 'calca', l: 'Calça' },
     { k: 'cc', l: 'CC' },
-    { k: 'height', l: 'Altura' }, { k: 'weight', l: 'Peso' }, { k: 'shoeSize', l: 'Sapato' }
+    { k: 'height', l: 'Altura' },
+    { k: 'weight', l: 'Peso' },
+    { k: 'shoeSize', l: 'Sapato' }
 ];
 
+const EMPTY_CLIENT: Partial<Client> = {
+    name: '',
+    phone: '',
+    cpf: '',
+    rg: '',
+    email: '',
+    birthDate: '',
+    address: '',
+    neighborhood: '',
+    city: '',
+    state: '',
+    zip: '',
+    profileType: 'Comum',
+    measurements: {}
+};
+
+type ClientFilter = 'all' | 'active' | 'vip' | 'debutante';
+
+const WhatsAppIcon = ({ className = 'size-4' }: { className?: string }) => (
+    <svg viewBox="0 0 24 24" className={`${className} fill-current`} xmlns="http://www.w3.org/2000/svg">
+        <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967c-.273-.099-.471-.148-.67.15c-.197.297-.767.966-.94 1.164c-.173.197-.347.222-.643.075c-.297-.15-1.255-.463-2.39-1.475c-.883-.788-1.48-1.761-1.653-2.059c-.173-.297-.018-.458.13-.606c.134-.133.298-.347.446-.52c.149-.174.198-.298.298-.497c.099-.198.05-.371-.025-.52c-.075-.149-.669-1.612-.916-2.207c-.242-.579-.487-.5-.669-.51a12.876 12.876 0 0 0-.57-.01c-.198 0-.52.074-.792.372c-.272.297-1.04 1.016-1.04 2.479c0 1.462 1.065 2.875 1.213 3.074c.149.198 2.096 3.2 5.077 4.487c.709.306 1.262.489 1.694.625c.712.227 1.36.195 1.871.118c.571-.085 1.758-.719 2.006-1.413c.248-.694.248-1.289.173-1.413c-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 0 1-5.031-1.378l-.361-.214l-3.741.982l.998-3.648l-.235-.374a9.86 9.86 0 0 1-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884c2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 0 1 2.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0 0 12.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 0 0 5.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 0 0-3.48-8.413Z" />
+    </svg>
+);
+
 export default function Clients() {
-    const { clients, addClient, updateClient, deleteClient, contracts } = useApp();
+    const { clients, addClient, updateClient, deleteClient, contracts, openWizard, navigateTo, setSelectedContractId } = useApp();
     const { showToast } = useToast();
+    const { maskBRL, maskSensitive } = usePrivacy();
+
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
-    const [selectedClient, setSelectedClient] = useState<import('../types').Client | null>(null);
-    const [newClient, setNewClient] = useState<Partial<import('../types').Client>>({
-        name: '', phone: '', cpf: '', rg: '', email: '', birthDate: '',
-        address: '', neighborhood: '', city: '', state: '', zip: '',
-        profileType: 'Comum',
-        measurements: {}
-    });
+    const [activeFilter, setActiveFilter] = useState<ClientFilter>('all');
+    const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
+    const [selectedClient, setSelectedClient] = useState<Client | null>(null);
+    const [newClient, setNewClient] = useState<Partial<Client>>(EMPTY_CLIENT);
+    const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+    const [apptClientId, setApptClientId] = useState<string | null>(null);
 
     const handleCEPChange = async (cep: string) => {
         const formatted = formatCEP(cep);
@@ -91,537 +131,1142 @@ export default function Clients() {
         }
     };
 
-    const handleSave = () => {
-        if (newClient.name && newClient.phone) {
-            const clientData = {
-                id: newClient.id || crypto.randomUUID(),
-                name: newClient.name!,
-                phone: newClient.phone!,
-                email: newClient.email!,
-                initials: newClient.name!.split(' ').slice(0, 2).map(n => n[0]).join('').toUpperCase(),
-                cpf: newClient.cpf,
-                rg: newClient.rg,
-                address: newClient.address,
-                neighborhood: newClient.neighborhood,
-                city: newClient.city,
-                state: newClient.state,
-                zip: newClient.zip,
-                birthDate: newClient.birthDate,
-                profileType: newClient.profileType,
-                measurements: newClient.measurements
-            };
-
-            if (newClient.id) {
-                updateClient(clientData as import('../types').Client);
-                if (selectedClient && selectedClient.id === clientData.id) {
-                    setSelectedClient(clientData as import('../types').Client);
-                }
-                showToast('success', 'Cliente atualizado com sucesso!');
-            } else {
-                addClient(clientData as import('../types').Client);
-                showToast('success', 'Cliente cadastrado com sucesso!');
-            }
-
-            setIsModalOpen(false);
-            setNewClient({
-                name: '', phone: '', email: '', initials: '',
-                cpf: '', rg: '', address: '', neighborhood: '', city: '', state: '', zip: '', birthDate: '',
-                profileType: 'Comum',
-                measurements: {}
-            });
-        }
-    };
-
-    const handleEdit = (client: import('../types').Client) => {
-        setNewClient({ ...client });
+    const openNewClientModal = () => {
+        setNewClient({ ...EMPTY_CLIENT, measurements: {} });
         setIsModalOpen(true);
     };
 
-    const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+    const handleSave = async () => {
+        if (!newClient.name?.trim() || !newClient.phone?.trim()) {
+            showToast('error', 'Preencha pelo menos nome e telefone.');
+            return;
+        }
+
+        const clientData: Client = {
+            id: newClient.id || crypto.randomUUID(),
+            name: newClient.name.trim(),
+            phone: newClient.phone.trim(),
+            email: newClient.email?.trim() || '',
+            initials: newClient.name
+                .trim()
+                .split(' ')
+                .filter(Boolean)
+                .slice(0, 2)
+                .map(n => n[0])
+                .join('')
+                .toUpperCase(),
+            cpf: newClient.cpf,
+            rg: newClient.rg,
+            address: newClient.address,
+            neighborhood: newClient.neighborhood,
+            city: newClient.city,
+            state: newClient.state,
+            zip: newClient.zip,
+            birthDate: newClient.birthDate,
+            profileType: newClient.profileType,
+            measurements: newClient.measurements
+        };
+
+        try {
+            if (newClient.id) {
+                await updateClient(clientData);
+                if (selectedClient && selectedClient.id === clientData.id) {
+                    setSelectedClient(clientData);
+                }
+                showToast('success', 'Cliente atualizado com sucesso!');
+            } else {
+                const savedClient = await addClient(clientData);
+                setSelectedClient(savedClient);
+                showToast('success', 'Cliente cadastrado! Já pode gerar contrato ou agendar.');
+            }
+
+            setIsModalOpen(false);
+            setNewClient({ ...EMPTY_CLIENT, measurements: {} });
+        } catch (error: any) {
+            showToast('error', error?.response?.data?.message || 'Erro ao salvar cliente. Verifique os dados.');
+        }
+    };
+
+    const handleEdit = (client: Client) => {
+        setNewClient({
+            ...client,
+            birthDate: client.birthDate ? String(client.birthDate).split('T')[0] : ''
+        });
+        setIsModalOpen(true);
+    };
 
     const handleDeleteClick = (clientId: string) => {
         setConfirmDeleteId(clientId);
     };
 
-    const handleConfirmDelete = () => {
+    const handleConfirmDelete = async () => {
         if (confirmDeleteId) {
-            deleteClient(confirmDeleteId);
-            showToast('info', 'Cliente removido.', { duration: 3000 });
-            setSelectedClient(null);
-            setConfirmDeleteId(null);
+            try {
+                await deleteClient(confirmDeleteId);
+                showToast('info', 'Cliente removido.', { duration: 3000 });
+                setSelectedClient(null);
+                setConfirmDeleteId(null);
+            } catch (error: any) {
+                showToast('error', error?.response?.data?.message || 'Erro ao remover cliente.');
+            }
         }
     };
 
-    const filteredClients = clients.filter(c =>
-        c.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        c.email.toLowerCase().includes(searchTerm.toLowerCase())
-    );
+    const clientStatsMap = useMemo(() => {
+        const map = new Map<string, { contractCount: number; activeCount: number; totalSpent: number }>();
+        clients.forEach(client => {
+            const clientContracts = contracts?.filter(c => c.clientId === client.id) || [];
+            const activeCount = clientContracts.filter(c => c.status === 'Ativo').length;
+            const totalSpent = clientContracts
+                .filter(c => c.status !== 'Cancelado')
+                .reduce((acc, c) => acc + c.totalValue, 0);
+            map.set(client.id, { contractCount: clientContracts.length, activeCount, totalSpent });
+        });
+        return map;
+    }, [clients, contracts]);
+
+    const summary = useMemo(() => {
+        let activeClients = 0;
+        let vipClients = 0;
+        let totalRevenue = 0;
+
+        clients.forEach(c => {
+            const st = clientStatsMap.get(c.id);
+            if (st) {
+                if (st.activeCount > 0) activeClients++;
+                if (st.totalSpent > 1000) vipClients++;
+                totalRevenue += st.totalSpent;
+            }
+        });
+
+        return { total: clients.length, activeClients, vipClients, totalRevenue };
+    }, [clients, clientStatsMap]);
+
+    const filteredClients = useMemo(() => {
+        const q = searchTerm.trim().toLowerCase();
+        const qDigits = searchTerm.replace(/\D/g, '');
+        return clients.filter(c => {
+            const phoneStr = c.phone || '';
+            const cpfStr = c.cpf || '';
+            const matchesQuery =
+                !q ||
+                (c.name || '').toLowerCase().includes(q) ||
+                (c.email || '').toLowerCase().includes(q) ||
+                phoneStr.toLowerCase().includes(q) ||
+                cpfStr.toLowerCase().includes(q) ||
+                (qDigits.length >= 3 && (phoneStr.replace(/\D/g, '').includes(qDigits) || cpfStr.replace(/\D/g, '').includes(qDigits))) ||
+                (c.city || '').toLowerCase().includes(q);
+
+            if (!matchesQuery) return false;
+
+            const st = clientStatsMap.get(c.id);
+            if (activeFilter === 'active') return (st?.activeCount || 0) > 0;
+            if (activeFilter === 'vip') return (st?.totalSpent || 0) > 1000;
+            if (activeFilter === 'debutante') return c.profileType === 'Debutante';
+            return true;
+        });
+    }, [clients, searchTerm, activeFilter, clientStatsMap]);
+
+    const getInitials = (name?: string) =>
+        (name || '')
+            .split(' ')
+            .filter(Boolean)
+            .slice(0, 2)
+            .map(n => n[0])
+            .join('')
+            .toUpperCase() || 'CL';
+
+    const formatBRL = (val: number) => maskBRL(val);
+
+    const filterTabs: { id: ClientFilter; label: string }[] = [
+        { id: 'all', label: 'Todos' },
+        { id: 'active', label: 'Ativos' },
+        { id: 'vip', label: 'VIP' },
+        { id: 'debutante', label: 'Debutantes' }
+    ];
 
     return (
-        <div className="flex flex-col gap-6 pb-10">
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-2">
+        <div className="w-full h-full flex flex-col gap-4 pb-6 animate-in fade-in duration-500">
+            {/* Header */}
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 shrink-0">
                 <div>
-                    <h1 className="text-navy text-2xl md:text-3xl font-black leading-tight tracking-tight">Base de Clientes</h1>
-                    <p className="text-gray-500 text-xs md:text-sm">Gerencie o relacionamento e histórico dos clientes.</p>
+                    <h1 className="text-xl font-bold tracking-tight text-navy">Clientes / CRM</h1>
+                    <p className="text-[13px] text-slate-500 mt-0.5">
+                        Base de clientes, medidas e histórico de locações
+                    </p>
                 </div>
                 <button
-                    onClick={() => setIsModalOpen(true)}
-                    className="w-full md:w-auto flex items-center justify-center gap-2 rounded-xl h-12 px-8 bg-navy text-white text-xs md:text-sm font-black uppercase tracking-widest shadow-lg shadow-navy/20 hover:scale-[1.02] transition-all active:scale-95"
+                    onClick={openNewClientModal}
+                    className="w-full sm:w-auto h-9 inline-flex items-center justify-center gap-1.5 px-3.5 rounded-lg bg-navy text-white text-[12.5px] font-semibold hover:bg-slate-800 active:scale-[0.99] transition-all"
                 >
-                    <span className="material-symbols-outlined text-lg">person_add</span>
-                    <span>Novo Cliente</span>
+                    <span className="material-symbols-outlined text-[17px]">person_add</span>
+                    <span>Novo cliente</span>
                 </button>
             </div>
 
-            {/* Search Bar */}
-            <div className="bg-white p-3 md:p-4 rounded-2xl border border-gray-100 shadow-sm flex flex-col sm:flex-row gap-3">
-                <div className="flex-1 relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 material-symbols-outlined">search</span>
-                    <input
-                        value={searchTerm}
-                        onChange={(e) => setSearchTerm(e.target.value)}
-                        className="w-full h-12 pl-10 pr-4 bg-gray-50 border border-gray-100 rounded-xl text-sm focus:outline-none focus:ring-4 focus:ring-primary/5 focus:border-primary transition-all text-navy placeholder:text-gray-400 font-medium"
-                        placeholder="Buscar cliente por nome ou email..."
-                    />
+            {/* Compact KPI Strip */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 shrink-0">
+                <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-3 flex items-center justify-between">
+                    <div>
+                        <p className="text-[11.5px] font-medium text-slate-500">Total de clientes</p>
+                        <p className="text-lg font-bold text-navy tabular-nums mt-0.5">{summary.total}</p>
+                    </div>
+                    <span className="material-symbols-outlined text-[20px] text-slate-400">group</span>
                 </div>
-                <div className="flex items-center gap-2">
-                    <button className="h-12 flex-1 sm:flex-none px-6 rounded-xl border border-gray-100 text-gray-500 text-xs font-black uppercase tracking-widest hover:bg-gray-50 transition-all flex items-center justify-center gap-2">
-                        <span className="material-symbols-outlined text-lg">tune</span>
-                        Filtros
-                    </button>
+                <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-3 flex items-center justify-between">
+                    <div>
+                        <p className="text-[11.5px] font-medium text-slate-500">Com locação ativa</p>
+                        <p className="text-lg font-bold text-navy tabular-nums mt-0.5">{summary.activeClients}</p>
+                    </div>
+                    <span className="material-symbols-outlined text-[20px] text-emerald-600">check_circle</span>
+                </div>
+                <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-3 flex items-center justify-between">
+                    <div>
+                        <p className="text-[11.5px] font-medium text-slate-500">Clientes VIP</p>
+                        <p className="text-lg font-bold text-navy tabular-nums mt-0.5">{summary.vipClients}</p>
+                    </div>
+                    <span className="material-symbols-outlined text-[20px] text-primary">verified</span>
+                </div>
+                <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-3 flex items-center justify-between">
+                    <div>
+                        <p className="text-[11.5px] font-medium text-slate-500">Receita acumulada</p>
+                        <p className="text-lg font-bold text-navy tabular-nums mt-0.5">{formatBRL(summary.totalRevenue)}</p>
+                    </div>
+                    <span className="material-symbols-outlined text-[20px] text-slate-400">payments</span>
                 </div>
             </div>
 
-            {/* Clients Grid */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4">
-                {filteredClients.map((client) => {
-                    // Calculate Client Stats
-                    const clientContracts = contracts?.filter(c => c.clientId === client.id) || [];
-                    const activeCount = clientContracts.filter(c => c.status === 'Ativo').length;
-                    const totalSpent = clientContracts.filter(c => c.status !== 'Cancelado').reduce((acc, c) => acc + c.totalValue, 0);
+            {/* Filter & Search Toolbar */}
+            <div className="bg-white rounded-xl border border-slate-200/80 p-2.5 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5 shrink-0">
+                <div className="relative flex-1 max-w-md">
+                    <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-[18px]">
+                        search
+                    </span>
+                    <input
+                        value={searchTerm}
+                        onChange={(e) => setSearchTerm(e.target.value)}
+                        className="w-full h-9 pl-9 pr-8 bg-slate-50/80 border border-slate-200/70 rounded-lg text-[13px] focus:outline-none focus:bg-white focus:border-slate-300 transition-colors text-navy placeholder:text-slate-400"
+                        placeholder="Buscar por nome, telefone, email, CPF ou cidade..."
+                    />
+                    {searchTerm && (
+                        <button
+                            onClick={() => setSearchTerm('')}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                            title="Limpar"
+                        >
+                            <span className="material-symbols-outlined text-[16px]">close</span>
+                        </button>
+                    )}
+                </div>
 
-                    return (
-                        <div key={client.id} className="group flex items-center p-3 bg-white border border-gray-100 rounded-2xl shadow-sm hover:shadow-md transition-all duration-300 hover:-translate-y-0.5">
-                            {/* Avatar */}
-                            <div className="relative shrink-0">
-                                {client.img ? (
-                                    <div className="size-16 rounded-xl bg-gray-100 bg-cover bg-center border border-gray-100" style={{ backgroundImage: `url('${client.img}')` }}></div>
-                                ) : (
-                                    <div className="size-16 rounded-xl bg-gradient-to-br from-gray-50 to-gray-100 flex items-center justify-center text-xl font-black text-gray-400 border border-gray-100 select-none">
-                                        {client.name.split(' ').slice(0, 2).map(n => n[0]).join('').toUpperCase()}
-                                    </div>
-                                )}
-                                {activeCount > 0 && (
-                                    <div className="absolute -top-1 -right-1 size-3.5 bg-green-500 border-2 border-white rounded-full shadow-sm animate-pulse"></div>
-                                )}
+                <div className="flex items-center justify-between md:justify-end gap-2">
+                    {/* Segmented Filter */}
+                    <div className="inline-flex items-center bg-slate-100/80 p-0.5 rounded-lg border border-slate-200/60 overflow-x-auto">
+                        {filterTabs.map(tab => (
+                            <button
+                                key={tab.id}
+                                onClick={() => setActiveFilter(tab.id)}
+                                className={`px-3 py-1 rounded-md text-[12px] font-medium whitespace-nowrap transition-all ${
+                                    activeFilter === tab.id
+                                        ? 'bg-white text-navy shadow-sm font-semibold'
+                                        : 'text-slate-500 hover:text-navy'
+                                }`}
+                            >
+                                {tab.label}
+                            </button>
+                        ))}
+                    </div>
+
+                    {/* View Switcher (Desktop) */}
+                    <div className="hidden md:inline-flex items-center bg-slate-100/80 p-0.5 rounded-lg border border-slate-200/60">
+                        <button
+                            onClick={() => setViewMode('table')}
+                            title="Visualização em tabela"
+                            className={`size-7 flex items-center justify-center rounded-md transition-all ${
+                                viewMode === 'table'
+                                    ? 'bg-white text-navy shadow-sm'
+                                    : 'text-slate-400 hover:text-navy'
+                            }`}
+                        >
+                            <span className="material-symbols-outlined text-[17px]">table_rows</span>
+                        </button>
+                        <button
+                            onClick={() => setViewMode('grid')}
+                            title="Visualização em grade"
+                            className={`size-7 flex items-center justify-center rounded-md transition-all ${
+                                viewMode === 'grid'
+                                    ? 'bg-white text-navy shadow-sm'
+                                    : 'text-slate-400 hover:text-navy'
+                            }`}
+                        >
+                            <span className="material-symbols-outlined text-[17px]">grid_view</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            {/* Content Area */}
+            {filteredClients.length === 0 ? (
+                <div className="flex-1 bg-white rounded-xl border border-slate-200/80 flex flex-col items-center justify-center py-16 px-4 text-center">
+                    <div className="size-11 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-center text-slate-400 mb-3">
+                        <span className="material-symbols-outlined text-[22px]">person_search</span>
+                    </div>
+                    <p className="text-[14px] font-semibold text-navy">Nenhum cliente encontrado</p>
+                    <p className="text-[12.5px] text-slate-400 mt-1 max-w-sm">
+                        {searchTerm || activeFilter !== 'all'
+                            ? 'Tente ajustar os termos de busca ou limpar os filtros ativos.'
+                            : 'Cadastre seu primeiro cliente para começar a gerenciar contratos e medidas.'}
+                    </p>
+                </div>
+            ) : (
+                <>
+                    {/* Desktop Table View */}
+                    {viewMode === 'table' && (
+                        <div className="hidden md:flex flex-col flex-1 bg-white rounded-xl border border-slate-200/80 overflow-hidden min-h-0">
+                            <div className="flex-1 overflow-auto">
+                                <table className="w-full text-left border-collapse">
+                                    <thead className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur-sm border-b border-slate-200/80">
+                                        <tr>
+                                            <th className="py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                                                Cliente
+                                            </th>
+                                            <th className="py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                                                Contato
+                                            </th>
+                                            <th className="py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                                                Cidade / UF
+                                            </th>
+                                            <th className="py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                                                Perfil
+                                            </th>
+                                            <th className="py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400 text-right">
+                                                Locações
+                                            </th>
+                                            <th className="py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400 text-right">
+                                                Total gasto
+                                            </th>
+                                            <th className="py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                                                Status
+                                            </th>
+                                            <th className="py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400 text-right">
+                                                Ações
+                                            </th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                        {filteredClients.map((client) => {
+                                            const st = clientStatsMap.get(client.id) || {
+                                                contractCount: 0,
+                                                activeCount: 0,
+                                                totalSpent: 0
+                                            };
+                                            const isActive = st.activeCount > 0;
+                                            const isVip = st.totalSpent > 1000;
+
+                                            return (
+                                                <tr
+                                                    key={client.id}
+                                                    onClick={() => setSelectedClient(client)}
+                                                    className="hover:bg-slate-50/80 transition-colors cursor-pointer group"
+                                                >
+                                                    <td className="py-3 px-4">
+                                                        <div className="flex items-center gap-3 min-w-0">
+                                                            {client.img ? (
+                                                                <div
+                                                                    className="size-9 rounded-lg bg-slate-100 bg-cover bg-center border border-slate-200 shrink-0"
+                                                                    style={{ backgroundImage: `url('${client.img}')` }}
+                                                                />
+                                                            ) : (
+                                                                <div className="size-9 rounded-lg bg-slate-100 text-navy flex items-center justify-center text-[11px] font-bold shrink-0">
+                                                                    {getInitials(client.name)}
+                                                                </div>
+                                                            )}
+                                                            <div className="min-w-0">
+                                                                <div className="flex items-center gap-1.5">
+                                                                    <span className="text-[13px] font-semibold text-navy truncate group-hover:text-primary transition-colors">
+                                                                        {client.name}
+                                                                    </span>
+                                                                    {isVip && (
+                                                                        <span
+                                                                            className="material-symbols-outlined text-[14px] text-primary shrink-0"
+                                                                            title="Cliente VIP"
+                                                                        >
+                                                                            verified
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                                {client.cpf && (
+                                                                    <p className="text-[11px] text-slate-400 tabular-nums">
+                                                                        {maskSensitive(client.cpf, '•••.•••.•••-••')}
+                                                                    </p>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                    </td>
+
+                                                    <td className="py-3 px-4">
+                                                        <p className="text-[12.5px] font-medium text-slate-700 tabular-nums">
+                                                            {maskSensitive(client.phone, '(••) •••••-••••')}
+                                                        </p>
+                                                        <p className="text-[11.5px] text-slate-400 truncate max-w-[200px]">
+                                                            {client.email ? maskSensitive(client.email, '••••••@••••') : 'Sem email'}
+                                                        </p>
+                                                    </td>
+
+                                                    <td className="py-3 px-4 text-[12.5px] text-slate-600">
+                                                        {client.city
+                                                            ? `${client.city}${client.state ? `, ${client.state}` : ''}`
+                                                            : '—'}
+                                                    </td>
+
+                                                    <td className="py-3 px-4">
+                                                        <span className="inline-flex px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 text-slate-600">
+                                                            {client.profileType || 'Legado'}
+                                                        </span>
+                                                    </td>
+
+                                                    <td className="py-3 px-4 text-[13px] font-medium text-slate-700 text-right tabular-nums">
+                                                        {st.contractCount}
+                                                    </td>
+
+                                                    <td className="py-3 px-4 text-[13px] font-semibold text-navy text-right tabular-nums">
+                                                        {formatBRL(st.totalSpent)}
+                                                    </td>
+
+                                                    <td className="py-3 px-4">
+                                                        <span
+                                                            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                                                                isActive
+                                                                    ? 'bg-emerald-50 text-emerald-700'
+                                                                    : 'bg-slate-100 text-slate-500'
+                                                            }`}
+                                                        >
+                                                            <span
+                                                                className={`size-1.5 rounded-full ${
+                                                                    isActive ? 'bg-emerald-500' : 'bg-slate-400'
+                                                                }`}
+                                                            />
+                                                            {isActive ? 'Ativo' : 'Inativo'}
+                                                        </span>
+                                                    </td>
+
+                                                    <td
+                                                        className="py-3 px-4 text-right"
+                                                        onClick={(e) => e.stopPropagation()}
+                                                    >
+                                                        <div className="inline-flex items-center gap-1">
+                                                            <button
+                                                                onClick={() =>
+                                                                    openWizard({
+                                                                        clientId: client.id,
+                                                                        eventType:
+                                                                            client.profileType === 'Debutante'
+                                                                                ? 'Debutante'
+                                                                                : undefined
+                                                                    })
+                                                                }
+                                                                className="size-7 inline-flex items-center justify-center rounded-md text-navy hover:bg-slate-100 transition-colors"
+                                                                title="Novo Contrato"
+                                                            >
+                                                                <span className="material-symbols-outlined text-[16px]">description</span>
+                                                            </button>
+                                                            <button
+                                                                onClick={() => setApptClientId(client.id)}
+                                                                className="size-7 inline-flex items-center justify-center rounded-md text-slate-500 hover:text-navy hover:bg-slate-100 transition-colors"
+                                                                title="Agendar Visita"
+                                                            >
+                                                                <span className="material-symbols-outlined text-[16px]">event</span>
+                                                            </button>
+                                                            {client.phone ? (
+                                                                <a
+                                                                    href={`https://wa.me/55${client.phone.replace(/\D/g, '')}`}
+                                                                    target="_blank"
+                                                                    rel="noreferrer"
+                                                                    className="size-7 inline-flex items-center justify-center rounded-md text-emerald-600 hover:bg-emerald-50 transition-colors"
+                                                                    title="WhatsApp"
+                                                                >
+                                                                    <WhatsAppIcon className="size-4" />
+                                                                </a>
+                                                            ) : null}
+                                                            <button
+                                                                onClick={() => handleEdit(client)}
+                                                                className="size-7 inline-flex items-center justify-center rounded-md text-slate-400 hover:text-navy hover:bg-slate-100 transition-colors"
+                                                                title="Editar"
+                                                            >
+                                                                <span className="material-symbols-outlined text-[16px]">edit</span>
+                                                            </button>
+                                                            <button
+                                                                onClick={() => setSelectedClient(client)}
+                                                                className="size-7 inline-flex items-center justify-center rounded-md text-slate-400 hover:text-navy hover:bg-slate-100 transition-colors"
+                                                                title="Ver Perfil"
+                                                            >
+                                                                <span className="material-symbols-outlined text-[17px]">chevron_right</span>
+                                                            </button>
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
                             </div>
 
-                            {/* Main Info */}
-                            <div className="ml-4 flex-1 min-w-0">
-                                <div className="flex items-center gap-2 mb-0.5">
-                                    <h3 className="text-base font-bold text-navy truncate group-hover:text-primary transition-colors">{client.name}</h3>
-                                    {totalSpent > 1000 && (
-                                        <span className="material-symbols-outlined text-[14px] text-amber-400" title="Cliente VIP">verified</span>
-                                    )}
-                                </div>
-                                <div className="flex items-center gap-3 text-xs text-gray-500 mb-1.5">
-                                    <span className="flex items-center gap-1">
-                                        <span className="material-symbols-outlined text-[12px]">location_on</span>
-                                        {client.city}
-                                    </span>
-                                    <span className="w-1 h-1 rounded-full bg-gray-300"></span>
-                                    <span>{clientContracts.length} locações</span>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                    <span className="px-2 py-0.5 rounded-md bg-green-50 text-green-700 text-[10px] font-bold border border-green-100">
-                                        R$ {totalSpent.toLocaleString('pt-BR')}
-                                    </span>
-                                </div>
+                            <div className="px-4 py-2.5 border-t border-slate-100 bg-slate-50/50 flex items-center justify-between text-[11.5px] text-slate-400 shrink-0">
+                                <span>
+                                    Exibindo <strong className="text-slate-600">{filteredClients.length}</strong> de{' '}
+                                    <strong className="text-slate-600">{clients.length}</strong> clientes
+                                </span>
+                                <span>Clique em uma linha para abrir o perfil completo</span>
                             </div>
+                        </div>
+                    )}
 
-                            {/* Actions */}
-                            <div className="flex flex-col gap-1 ml-2 pl-2 border-l border-gray-50">
-                                <a
-                                    href={`https://wa.me/55${client.phone.replace(/\D/g, '')}`}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="size-8 flex items-center justify-center rounded-lg bg-green-50 text-green-600 hover:bg-green-100 hover:scale-110 transition-all"
-                                    title="WhatsApp"
-                                >
-                                    <svg viewBox="0 0 24 24" className="size-5 fill-current" xmlns="http://www.w3.org/2000/svg"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967c-.273-.099-.471-.148-.67.15c-.197.297-.767.966-.94 1.164c-.173.197-.347.222-.643.075c-.297-.15-1.255-.463-2.39-1.475c-.883-.788-1.48-1.761-1.653-2.059c-.173-.297-.018-.458.13-.606c.134-.133.298-.347.446-.52c.149-.174.198-.298.298-.497c.099-.198.05-.371-.025-.52c-.075-.149-.669-1.612-.916-2.207c-.242-.579-.487-.5-.669-.51a12.876 12.876 0 0 0-.57-.01c-.198 0-.52.074-.792.372c-.272.297-1.04 1.016-1.04 2.479c0 1.462 1.065 2.875 1.213 3.074c.149.198 2.096 3.2 5.077 4.487c.709.306 1.262.489 1.694.625c.712.227 1.36.195 1.871.118c.571-.085 1.758-.719 2.006-1.413c.248-.694.248-1.289.173-1.413c-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 0 1-5.031-1.378l-.361-.214l-3.741.982l.998-3.648l-.235-.374a9.86 9.86 0 0 1-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884c2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 0 1 2.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0 0 12.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 0 0 5.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 0 0-3.48-8.413Z" /></svg>
-                                </a >
-                                <button
+                    {/* Grid View (Desktop when toggled OR always on Mobile) */}
+                    <div
+                        className={`${
+                            viewMode === 'grid' ? 'grid' : 'grid md:hidden'
+                        } grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3`}
+                    >
+                        {filteredClients.map((client) => {
+                            const st = clientStatsMap.get(client.id) || {
+                                contractCount: 0,
+                                activeCount: 0,
+                                totalSpent: 0
+                            };
+
+                            return (
+                                <div
+                                    key={client.id}
                                     onClick={() => setSelectedClient(client)}
-                                    className="size-8 flex items-center justify-center rounded-lg bg-gray-50 text-gray-500 hover:bg-primary/10 hover:text-primary hover:scale-110 transition-all"
-                                    title="Ver Perfil"
+                                    className="group flex items-center p-3.5 bg-white border border-slate-200/80 rounded-xl hover:border-slate-300 transition-colors cursor-pointer"
                                 >
-                                    <span className="material-symbols-outlined text-lg">arrow_forward</span>
-                                </button>
-                            </div >
-                        </div >
-                    );
-                })}
-            </div >
-
-            {/* Profile Drawer */}
-            {
-                selectedClient && (
-                    <div className="fixed inset-0 z-40 bg-black/30 backdrop-blur-md flex justify-end">
-                        <div className="w-full max-w-2xl bg-white h-full shadow-2xl overflow-y-auto animate-in slide-in-from-right duration-500 overflow-x-hidden">
-                            {/* Decorative Header Background */}
-                            <div className="h-40 bg-gradient-to-r from-navy via-navy to-primary relative overflow-hidden">
-                                <div className="absolute top-0 right-0 p-8 opacity-10">
-                                    <span className="material-symbols-outlined text-[200px] text-white rotate-12">person</span>
-                                </div>
-                                <button onClick={() => setSelectedClient(null)} className="absolute top-6 right-6 p-2 bg-white/10 hover:bg-white/20 rounded-full text-white transition-all backdrop-blur-sm z-10">
-                                    <span className="material-symbols-outlined">close</span>
-                                </button>
-                            </div>
-
-                            {/* Profile Info */}
-                            <div className="px-6 md:px-8 -mt-16 md:-mt-20 relative z-20 pb-12">
-                                <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-6 mb-8">
-                                    <div className="size-28 md:size-36 rounded-3xl bg-white p-1.5 shadow-xl shrink-0">
-                                        {selectedClient.img ? (
-                                            <div className="w-full h-full rounded-2xl bg-cover bg-center border border-gray-100" style={{ backgroundImage: `url('${selectedClient.img}')` }}></div>
+                                    <div className="relative shrink-0">
+                                        {client.img ? (
+                                            <div
+                                                className="size-12 rounded-lg bg-slate-100 bg-cover bg-center border border-slate-200"
+                                                style={{ backgroundImage: `url('${client.img}')` }}
+                                            />
                                         ) : (
-                                            <div className="w-full h-full rounded-2xl bg-gradient-to-br from-gray-100 to-gray-200 flex items-center justify-center text-3xl md:text-4xl font-black text-gray-400 border border-gray-100 select-none">
-                                                {selectedClient.name.split(' ').slice(0, 2).map(n => n[0]).join('').toUpperCase()}
+                                            <div className="size-12 rounded-lg bg-slate-100 flex items-center justify-center text-sm font-bold text-navy select-none">
+                                                {getInitials(client.name)}
                                             </div>
                                         )}
+                                        {st.activeCount > 0 && (
+                                            <div className="absolute -top-1 -right-1 size-3 bg-emerald-500 border-2 border-white rounded-full" />
+                                        )}
                                     </div>
-                                    <div className="flex flex-wrap gap-2 w-full md:w-auto">
-                                        <a href={`https://wa.me/55${selectedClient.phone.replace(/\D/g, '')}`} target="_blank" rel="noreferrer" className="flex-1 md:flex-none flex items-center justify-center gap-2 px-5 py-2.5 bg-green-500 hover:bg-green-600 text-white font-bold rounded-xl shadow-lg hover:shadow-green-500/30 transition-all text-sm">
-                                            <svg viewBox="0 0 24 24" className="size-5 fill-current" xmlns="http://www.w3.org/2000/svg"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967c-.273-.099-.471-.148-.67.15c-.197.297-.767.966-.94 1.164c-.173.197-.347.222-.643.075c-.297-.15-1.255-.463-2.39-1.475c-.883-.788-1.48-1.761-1.653-2.059c-.173-.297-.018-.458.13-.606c.134-.133.298-.347.446-.52c.149-.174.198-.298.298-.497c.099-.198.05-.371-.025-.52c-.075-.149-.669-1.612-.916-2.207c-.242-.579-.487-.5-.669-.51a12.876 12.876 0 0 0-.57-.01c-.198 0-.52.074-.792.372c-.272.297-1.04 1.016-1.04 2.479c0 1.462 1.065 2.875 1.213 3.074c.149.198 2.096 3.2 5.077 4.487c.709.306 1.262.489 1.694.625c.712.227 1.36.195 1.871.118c.571-.085 1.758-.719 2.006-1.413c.248-.694.248-1.289.173-1.413c-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 0 1-5.031-1.378l-.361-.214l-3.741.982l.998-3.648l-.235-.374a9.86 9.86 0 0 1-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884c2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 0 1 2.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0 0 12.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 0 0 5.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 0 0-3.48-8.413Z" /></svg> WhatsApp
-                                        </a>
-                                        <button onClick={() => handleEdit(selectedClient)} className="flex-1 md:flex-none flex items-center justify-center gap-2 px-5 py-2.5 bg-white border border-gray-200 text-gray-700 font-bold rounded-xl hover:bg-gray-50 transition-all text-sm shadow-sm">
-                                            <span className="material-symbols-outlined text-lg">edit</span> Editar
-                                        </button>
-                                        <button onClick={() => handleDeleteClick(selectedClient.id)} className="flex items-center justify-center gap-2 px-4 py-2.5 bg-red-50 border border-red-100 text-red-600 font-bold rounded-xl hover:bg-red-100 transition-all text-sm shadow-sm">
-                                            <span className="material-symbols-outlined text-lg">delete</span>
+
+                                    <div className="ml-3.5 flex-1 min-w-0">
+                                        <div className="flex items-center gap-1.5">
+                                            <h3 className="text-[13.5px] font-semibold text-navy truncate group-hover:text-primary transition-colors">
+                                                {client.name}
+                                            </h3>
+                                            {st.totalSpent > 1000 && (
+                                                <span className="material-symbols-outlined text-[14px] text-primary" title="Cliente VIP">
+                                                    verified
+                                                </span>
+                                            )}
+                                        </div>
+                                        <p className="text-[11.5px] text-slate-400 truncate mt-0.5">
+                                            {client.city || 'Sem cidade'} · {st.contractCount} {st.contractCount === 1 ? 'locação' : 'locações'}
+                                        </p>
+                                        <p className="text-[12px] font-semibold text-navy tabular-nums mt-1">
+                                            {formatBRL(st.totalSpent)}
+                                        </p>
+                                    </div>
+
+                                    <div
+                                        className="flex flex-col gap-1.5 ml-2 pl-2 border-l border-slate-100"
+                                        onClick={(e) => e.stopPropagation()}
+                                    >
+                                        {client.phone ? (
+                                            <a
+                                                href={`https://wa.me/55${client.phone.replace(/\D/g, '')}`}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                className="size-10 md:size-7 flex items-center justify-center rounded-xl md:rounded-md text-emerald-600 hover:bg-emerald-50 active:scale-95 transition-all"
+                                                title="WhatsApp"
+                                            >
+                                                <WhatsAppIcon className="size-5 md:size-4" />
+                                            </a>
+                                        ) : null}
+                                        <button
+                                            onClick={() => setSelectedClient(client)}
+                                            className="size-10 md:size-7 flex items-center justify-center rounded-xl md:rounded-md text-slate-400 hover:text-navy hover:bg-slate-100 active:scale-95 transition-all"
+                                            title="Ver Perfil"
+                                        >
+                                            <span className="material-symbols-outlined text-[20px] md:text-[17px]">chevron_right</span>
                                         </button>
                                     </div>
                                 </div>
+                            );
+                        })}
+                    </div>
+                </>
+            )}
 
-                                <div>
-                                    <h2 className="text-3xl font-black text-navy tracking-tight">{selectedClient.name}</h2>
-                                    <p className="text-gray-500 font-medium mt-1 flex items-center gap-1">
-                                        <span className="material-symbols-outlined text-base">location_on</span>
-                                        {selectedClient.city} • {selectedClient.state}
+            {/* Profile Drawer */}
+            {selectedClient && (
+                <div
+                    className="fixed inset-0 z-40 bg-slate-950/35 backdrop-blur-[2px] flex justify-end"
+                    onClick={() => setSelectedClient(null)}
+                >
+                    <div
+                        className="w-full max-w-2xl bg-white h-full shadow-2xl overflow-y-auto animate-in slide-in-from-right duration-300 flex flex-col"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        {/* Clean Minimalist Drawer Header */}
+                        <div className="px-6 py-5 border-b border-slate-100 flex items-start justify-between gap-4 shrink-0 bg-white sticky top-0 z-20">
+                            <div className="flex items-center gap-4 min-w-0">
+                                {selectedClient.img ? (
+                                    <div
+                                        className="size-14 rounded-xl bg-slate-100 bg-cover bg-center border border-slate-200 shrink-0"
+                                        style={{ backgroundImage: `url('${selectedClient.img}')` }}
+                                    />
+                                ) : (
+                                    <div className="size-14 rounded-xl bg-navy text-white flex items-center justify-center text-lg font-bold shrink-0 select-none">
+                                        {getInitials(selectedClient.name)}
+                                    </div>
+                                )}
+                                <div className="min-w-0">
+                                    <div className="flex items-center gap-2">
+                                        <h2 className="text-lg font-bold text-navy truncate">
+                                            {selectedClient.name}
+                                        </h2>
+                                        {(clientStatsMap.get(selectedClient.id)?.totalSpent || 0) > 1000 && (
+                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/10 text-primary text-[10.5px] font-semibold">
+                                                VIP
+                                            </span>
+                                        )}
+                                    </div>
+                                    <p className="text-[12.5px] text-slate-400 mt-0.5 truncate">
+                                        {selectedClient.city
+                                            ? `${selectedClient.city}${selectedClient.state ? ` · ${selectedClient.state}` : ''}`
+                                            : 'Sem endereço cadastrado'}
+                                        {' · '}
+                                        {selectedClient.profileType || 'Legado'}
                                     </p>
                                 </div>
+                            </div>
 
-                                {/* Stats Cards */}
-                                <div className="grid grid-cols-3 gap-4 mt-8">
-                                    <div className="p-4 rounded-2xl bg-gray-50 border border-gray-100">
-                                        <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">Total Gasto</p>
-                                        <p className="text-xl font-black text-green-600">
-                                            R$ {contracts?.filter(c => c.clientId === selectedClient.id && c.status !== 'Cancelado').reduce((acc, c) => acc + c.totalValue, 0).toLocaleString('pt-BR')}
-                                        </p>
-                                    </div>
-                                    <div className="p-4 rounded-2xl bg-gray-50 border border-gray-100">
-                                        <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">Locações</p>
-                                        <p className="text-xl font-black text-navy">
-                                            {contracts?.filter(c => c.clientId === selectedClient.id).length}
-                                        </p>
-                                    </div>
-                                    <div className="p-4 rounded-2xl bg-gray-50 border border-gray-100">
-                                        <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">Status</p>
-                                        <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-bold ${contracts?.some(c => c.clientId === selectedClient.id && c.status === 'Ativo')
-                                            ? 'bg-green-100 text-green-700' : 'bg-gray-200 text-gray-500'
-                                            }`}>
-                                            <span className={`size-2 rounded-full ${contracts?.some(c => c.clientId === selectedClient.id && c.status === 'Ativo') ? 'bg-green-500 animate-pulse' : 'bg-gray-400'}`}></span>
-                                            {contracts?.some(c => c.clientId === selectedClient.id && c.status === 'Ativo') ? 'Ativo' : 'Inativo'}
-                                        </span>
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                <button
+                                    onClick={() =>
+                                        openWizard({
+                                            clientId: selectedClient.id,
+                                            eventType:
+                                                selectedClient.profileType === 'Debutante'
+                                                    ? 'Debutante'
+                                                    : undefined
+                                        })
+                                    }
+                                    className="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg bg-navy hover:bg-slate-800 text-white text-[12px] font-semibold transition-colors"
+                                >
+                                    <span className="material-symbols-outlined text-[15px]">add_circle</span>
+                                    <span className="hidden sm:inline">Novo Contrato</span>
+                                </button>
+                                <button
+                                    onClick={() => setApptClientId(selectedClient.id)}
+                                    className="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 text-navy hover:bg-slate-50 text-[12px] font-medium transition-colors"
+                                >
+                                    <span className="material-symbols-outlined text-[15px]">calendar_add_on</span>
+                                    <span className="hidden sm:inline">Agendar</span>
+                                </button>
+                                {selectedClient.phone ? (
+                                    <a
+                                        href={`https://wa.me/55${selectedClient.phone.replace(/\D/g, '')}`}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[12px] font-semibold transition-colors"
+                                    >
+                                        <WhatsAppIcon className="size-3.5" />
+                                        <span className="hidden sm:inline">WhatsApp</span>
+                                    </a>
+                                ) : null}
+                                <button
+                                    onClick={() => handleEdit(selectedClient)}
+                                    className="h-8 px-3 inline-flex items-center gap-1 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 text-[12px] font-medium transition-colors"
+                                >
+                                    <span className="material-symbols-outlined text-[15px]">edit</span>
+                                    <span className="hidden sm:inline">Editar</span>
+                                </button>
+                                <button
+                                    onClick={() => handleDeleteClick(selectedClient.id)}
+                                    className="size-8 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-400 hover:text-red-600 hover:border-red-200 hover:bg-red-50 transition-colors"
+                                    title="Excluir cliente"
+                                >
+                                    <span className="material-symbols-outlined text-[16px]">delete</span>
+                                </button>
+                                <button
+                                    onClick={() => setSelectedClient(null)}
+                                    className="size-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-navy hover:bg-slate-100 transition-colors ml-1"
+                                    title="Fechar"
+                                >
+                                    <span className="material-symbols-outlined text-[18px]">close</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Drawer Body */}
+                        <div className="p-6 space-y-6 flex-1 bg-slate-50/40">
+                            {/* Stats Cards */}
+                            <div className="grid grid-cols-3 gap-3">
+                                <div className="p-3.5 rounded-xl bg-white border border-slate-200/80">
+                                    <p className="text-[11px] font-medium text-slate-400">Total gasto</p>
+                                    <p className="text-base font-bold text-navy tabular-nums mt-1">
+                                        {formatBRL(
+                                            contracts
+                                                ?.filter(c => c.clientId === selectedClient.id && c.status !== 'Cancelado')
+                                                .reduce((acc, c) => acc + c.totalValue, 0) || 0
+                                        )}
+                                    </p>
+                                </div>
+                                <div className="p-3.5 rounded-xl bg-white border border-slate-200/80">
+                                    <p className="text-[11px] font-medium text-slate-400">Locações</p>
+                                    <p className="text-base font-bold text-navy tabular-nums mt-1">
+                                        {contracts?.filter(c => c.clientId === selectedClient.id).length || 0}
+                                    </p>
+                                </div>
+                                <div className="p-3.5 rounded-xl bg-white border border-slate-200/80">
+                                    <p className="text-[11px] font-medium text-slate-400">Status</p>
+                                    <div className="mt-1">
+                                        {contracts?.some(c => c.clientId === selectedClient.id && c.status === 'Ativo') ? (
+                                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11.5px] font-medium bg-emerald-50 text-emerald-700">
+                                                <span className="size-1.5 rounded-full bg-emerald-500" />
+                                                Ativo
+                                            </span>
+                                        ) : (
+                                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11.5px] font-medium bg-slate-100 text-slate-500">
+                                                <span className="size-1.5 rounded-full bg-slate-400" />
+                                                Inativo
+                                            </span>
+                                        )}
                                     </div>
                                 </div>
+                            </div>
 
-                                <hr className="my-8 border-gray-100" />
-
-                                {/* Info Section */}
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                                    <div>
-                                        <h3 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-4 flex items-center gap-2">
-                                            <span className="material-symbols-outlined text-lg">badge</span> Dados Pessoais
-                                        </h3>
-                                        <div className="space-y-4">
-                                            <div className="flex items-center gap-3">
-                                                <div className="size-8 rounded-full bg-blue-50 flex items-center justify-center text-blue-600">
-                                                    <span className="material-symbols-outlined text-sm">call</span>
+                            {/* Personal Data & Measurements */}
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                                <div className="bg-white rounded-xl border border-slate-200/80 p-4">
+                                    <h3 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400 mb-3.5 flex items-center gap-1.5">
+                                        <span className="material-symbols-outlined text-[15px]">badge</span>
+                                        Dados pessoais
+                                    </h3>
+                                    <div className="space-y-3 text-[12.5px]">
+                                        <div>
+                                            <p className="text-[10.5px] text-slate-400 uppercase font-medium">Telefone</p>
+                                            <p className="font-semibold text-navy tabular-nums">
+                                                {maskSensitive(selectedClient.phone, '(••) •••••-••••')}
+                                            </p>
+                                        </div>
+                                        <div>
+                                            <p className="text-[10.5px] text-slate-400 uppercase font-medium">Email</p>
+                                            <p className="font-semibold text-navy truncate" title={selectedClient.email}>
+                                                {maskSensitive(selectedClient.email, '••••••@••••')}
+                                            </p>
+                                        </div>
+                                        {(selectedClient.cpf || selectedClient.rg) && (
+                                            <div className="grid grid-cols-2 gap-2">
+                                                <div>
+                                                    <p className="text-[10.5px] text-slate-400 uppercase font-medium">CPF</p>
+                                                    <p className="font-semibold text-navy tabular-nums">
+                                                        {maskSensitive(selectedClient.cpf, '•••.•••.•••-••')}
+                                                    </p>
                                                 </div>
                                                 <div>
-                                                    <p className="text-[10px] text-gray-400 font-bold uppercase">Telefone</p>
-                                                    <p className="text-sm font-bold text-navy">{selectedClient.phone}</p>
-                                                </div>
-                                            </div>
-                                            <div className="flex items-center gap-3">
-                                                <div className="size-8 rounded-full bg-blue-50 flex items-center justify-center text-blue-600">
-                                                    <span className="material-symbols-outlined text-sm">mail</span>
-                                                </div>
-                                                <div>
-                                                    <p className="text-[10px] text-gray-400 font-bold uppercase">Email</p>
-                                                    <p className="text-sm font-bold text-navy truncate max-w-[200px]" title={selectedClient.email}>{selectedClient.email}</p>
-                                                </div>
-                                            </div>
-                                            <div className="flex items-center gap-3">
-                                                <div className="size-8 rounded-full bg-blue-50 flex items-center justify-center text-blue-600">
-                                                    <span className="material-symbols-outlined text-sm">cake</span>
-                                                </div>
-                                                <div>
-                                                    <p className="text-[10px] text-gray-400 font-bold uppercase">Nascimento</p>
-                                                    <p className="text-sm font-bold text-navy">
-                                                        {selectedClient.birthDate ? new Date(selectedClient.birthDate).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : '-'}
+                                                    <p className="text-[10.5px] text-slate-400 uppercase font-medium">RG</p>
+                                                    <p className="font-semibold text-navy tabular-nums">
+                                                        {maskSensitive(selectedClient.rg, '••••••••')}
                                                     </p>
                                                 </div>
                                             </div>
-                                            <div className="flex items-center gap-3">
-                                                <div className="size-8 rounded-full bg-blue-50 flex items-center justify-center text-blue-600">
-                                                    <span className="material-symbols-outlined text-sm">home_pin</span>
-                                                </div>
-                                                <div>
-                                                    <p className="text-[10px] text-gray-400 font-bold uppercase">Endereço</p>
-                                                    <p className="text-sm font-bold text-navy leading-tight">{selectedClient.address}</p>
-                                                    <p className="text-xs text-gray-400">{selectedClient.neighborhood} - CEP {selectedClient.zip}</p>
-                                                </div>
-                                            </div>
+                                        )}
+                                        <div>
+                                            <p className="text-[10.5px] text-slate-400 uppercase font-medium">Nascimento</p>
+                                            <p className="font-semibold text-navy tabular-nums">
+                                                {selectedClient.birthDate
+                                                    ? maskSensitive(
+                                                          new Date(selectedClient.birthDate).toLocaleDateString('pt-BR', { timeZone: 'UTC' }),
+                                                          '••/••/••••'
+                                                      )
+                                                    : '—'}
+                                            </p>
                                         </div>
-                                    </div>
-
-                                    <div>
-                                        <h3 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-4 flex items-center gap-2">
-                                            <span className="material-symbols-outlined text-lg">straighten</span> Medidas
-                                        </h3>
-                                        <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-                                            {(!selectedClient.profileType ? LEGACY_FIELDS : (selectedClient.profileType === 'Debutante' ? DEBUTANTE_FIELDS : COMMON_FIELDS))
-                                                .filter(m => {
-                                                    const val = selectedClient.measurements?.[m.k as keyof typeof selectedClient.measurements];
-                                                    return val && val !== "" && val !== "0";
-                                                })
-                                                .map((m) => (
-                                                    <div key={m.k} className="bg-white rounded-xl p-3 border border-gray-100 shadow-sm flex flex-col items-center justify-center gap-1 group hover:shadow-md hover:border-primary/20 transition-all cursor-default">
-                                                        <div className="text-center">
-                                                            <p className="text-[9px] text-gray-400 font-bold uppercase tracking-wider mb-0.5">{m.l}</p>
-                                                            <p className="text-xs font-black text-navy">{selectedClient.measurements?.[m.k as keyof typeof selectedClient.measurements]}</p>
-                                                        </div>
-                                                    </div>
-                                                ))}
-                                            {(!selectedClient.measurements ||
-                                                Object.values(selectedClient.measurements).every(v => v === "" || v === "0")) && (
-                                                    <p className="col-span-full text-center text-xs text-gray-400 italic py-4">Nenhuma medida registrada para este perfil.</p>
-                                                )}
+                                        <div>
+                                            <p className="text-[10.5px] text-slate-400 uppercase font-medium">Endereço</p>
+                                            <p className="font-semibold text-navy leading-snug">
+                                                {maskSensitive(selectedClient.address, '••••••••••••••••')}
+                                            </p>
+                                            {(selectedClient.neighborhood || selectedClient.zip) && (
+                                                <p className="text-[11.5px] text-slate-400 mt-0.5">
+                                                    {selectedClient.neighborhood}
+                                                    {selectedClient.zip ? ` · CEP ${maskSensitive(selectedClient.zip, '•••••-•••')}` : ''}
+                                                </p>
+                                            )}
                                         </div>
                                     </div>
                                 </div>
 
-                                <hr className="my-8 border-gray-100" />
-
-                                {/* Rental History */}
-                                <section>
-                                    <h3 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-6 flex items-center gap-2">
-                                        <span className="material-symbols-outlined text-lg">history_edu</span> Histórico de Locações
+                                <div className="bg-white rounded-xl border border-slate-200/80 p-4">
+                                    <h3 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400 mb-3.5 flex items-center gap-1.5">
+                                        <span className="material-symbols-outlined text-[15px]">straighten</span>
+                                        Medidas
                                     </h3>
-
-                                    <div className="relative border-l border-gray-100 ml-3 space-y-4 pl-6 py-2">
-                                        {contracts?.filter(c => c.clientId === selectedClient.id).length === 0 ? (
-                                            <p className="text-gray-400 text-sm italic">Nenhuma locação registrada.</p>
-                                        ) : (
-                                            contracts?.filter(c => c.clientId === selectedClient.id)
-                                                .sort((a, b) => new Date(b.startDate).getTime() - new Date(a.startDate).getTime())
-                                                .map((contract) => {
-                                                    const isPickup = contract.status === 'Ativo' || contract.status === 'Agendado'; // Simplifying logic for visual match
-                                                    // Actually, user wants it to look like the 'RETIRADA' card.
-                                                    // In Agenda, RETIRADA is green (emerald). DEVOLUÇÃO is orange.
-                                                    // Let's rely on status. If Active/Scheduled -> Green (Retirada logic). If Finalized -> Orange (Devolução logic matching Agenda return).
-                                                    // But wait, history shows the CONTRACT. A contract has both pickup and return.
-                                                    // The user's image shows "RETIRADA 09:00 - João...". This is a specific event.
-                                                    // For the history list, we are listing CONTRACTS.
-                                                    // I will style it as a "RETIRADA" card if it's active/scheduled, ensuring the green look.
-
-                                                    const isGreen = contract.status === 'Ativo' || contract.status === 'Agendado';
-                                                    const colorClass = isGreen
-                                                        ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
-                                                        : 'bg-orange-100 text-orange-700 border-orange-200'; // Defaulting others to orange-ish for contrast or maybe gray?
-                                                    // If finalized, maybe gray or orange? Agenda uses orange for Return. Let's use Gray for finalized to be neutral or Orange if we consider it "Returned".
-                                                    // Actually, let's stick to the requested Green style for the active/main ones.
-
-                                                    // PRECISE MATCH TO IMAGE 2:
-                                                    // bg-emerald-100, text-emerald-700, border-emerald-200 (if active/scheduled)
-                                                    // rounded-md, p-1.5, flex gap-1...
-
-                                                    return (
-                                                        <div key={contract.id} className="relative">
-                                                            {/* Timeline Dot */}
-                                                            <div className={`absolute -left-[31px] top-3 size-2.5 rounded-full border-2 border-white shadow-sm ring-1 ring-gray-100 ${contract.status === 'Ativo' ? 'bg-green-500' :
-                                                                contract.status === 'Agendado' ? 'bg-amber-400' :
-                                                                    contract.status === 'Finalizado' ? 'bg-gray-400' : 'bg-red-400'
-                                                                }`}></div>
-
-                                                            <div className={`h-auto min-h-[40px] flex items-center gap-2 ${contract.status === 'Ativo' || contract.status === 'Agendado' ? 'bg-emerald-100 text-emerald-700 border-emerald-200' : 'bg-gray-50 text-gray-600 border-gray-200'} px-2 py-1.5 rounded-lg border font-bold leading-tight cursor-pointer hover:brightness-95 transition-all shadow-sm`}>
-                                                                <span className="material-symbols-outlined text-lg shrink-0">
-                                                                    {contract.status === 'Ativo' || contract.status === 'Agendado' ? 'output' : 'input'}
-                                                                </span>
-                                                                <div className="flex flex-col min-w-0">
-                                                                    <span className="leading-none text-[10px] uppercase mb-0.5">
-                                                                        {contract.contractType === 'Venda' ? 'VENDA' : (contract.status === 'Ativo' || contract.status === 'Agendado' ? 'RETIRADA' : 'FINALIZADO')}
-                                                                    </span>
-                                                                    <span className="truncate font-medium opacity-90 text-xs">
-                                                                        {new Date(contract.startDate).toLocaleDateString('pt-BR')} - Locação #{contract.id.split('-')[2]}
-                                                                    </span>
-                                                                </div>
-                                                            </div>
-                                                        </div>
-                                                    );
-                                                })
-                                        )}
-                                    </div>
-                                </section>
-                            </div>
-                        </div>
-                    </div>
-                )
-            }
-
-            {/* Modal Novo Cliente */}
-            {
-                isModalOpen && (
-                    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-                        <div className="bg-white rounded-xl shadow-2xl w-full max-w-2xl p-6 animate-in fade-in zoom-in duration-200">
-                            <h2 className="text-xl font-bold text-navy mb-4">{newClient.id ? 'Editar Cliente' : 'Novo Cliente'}</h2>
-                            <div className="space-y-4 max-h-[80vh] overflow-y-auto pr-2">
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                    <div className="col-span-1 md:col-span-2">
-                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Nome Completo</label>
-                                        <input value={newClient.name} onChange={e => setNewClient({ ...newClient, name: e.target.value })} className="w-full h-10 px-3 rounded-lg border border-gray-200 focus:ring-2 focus:ring-primary/20 outline-none" placeholder="Ex: João da Silva" />
-                                    </div>
-
-                                    <div>
-                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">CPF</label>
-                                        <input
-                                            value={newClient.cpf || ''}
-                                            onChange={e => setNewClient({ ...newClient, cpf: formatCPF(e.target.value) })}
-                                            className="w-full h-10 px-3 rounded-lg border border-gray-200 focus:ring-2 focus:ring-primary/20 outline-none transition-all font-mono text-sm"
-                                            placeholder="000.000.000-00"
-                                            maxLength={14}
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">RG</label>
-                                        <input
-                                            value={newClient.rg || ''}
-                                            onChange={e => setNewClient({ ...newClient, rg: e.target.value })}
-                                            className="w-full h-10 px-3 rounded-lg border border-gray-200 focus:ring-2 focus:ring-primary/20 outline-none transition-all font-mono text-sm"
-                                            placeholder="RG"
-                                            maxLength={20}
-                                        />
-                                    </div>
-
-                                    <div>
-                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">CEP</label>
-                                        <input
-                                            value={newClient.zip || ''}
-                                            onChange={e => handleCEPChange(e.target.value)}
-                                            className="w-full h-10 px-3 rounded-lg border border-gray-200 focus:ring-2 focus:ring-primary/20 outline-none transition-all font-mono text-sm"
-                                            placeholder="00000-000"
-                                            maxLength={9}
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Bairro</label>
-                                        <input value={newClient.neighborhood || ''} onChange={e => setNewClient({ ...newClient, neighborhood: e.target.value })} className="w-full h-10 px-3 rounded-lg border border-gray-200 focus:ring-2 focus:ring-primary/20 outline-none" />
-                                    </div>
-
-                                    <div className="col-span-1 md:col-span-2">
-                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Endereço (Rua, Av, etc)</label>
-                                        <input value={newClient.address || ''} onChange={e => setNewClient({ ...newClient, address: e.target.value })} className="w-full h-10 px-3 rounded-lg border border-gray-200 focus:ring-2 focus:ring-primary/20 outline-none" placeholder="Rua das Flores, 123" />
-                                    </div>
-
-                                    <div>
-                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Cidade</label>
-                                        <input value={newClient.city || ''} onChange={e => setNewClient({ ...newClient, city: e.target.value })} className="w-full h-10 px-3 rounded-lg border border-gray-200 focus:ring-2 focus:ring-primary/20 outline-none" />
-                                    </div>
-                                    <div>
-                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Estado (UF)</label>
-                                        <input value={newClient.state || ''} onChange={e => setNewClient({ ...newClient, state: e.target.value })} className="w-full h-10 px-3 rounded-lg border border-gray-200 focus:ring-2 focus:ring-primary/20 outline-none" maxLength={2} placeholder="SP" />
-                                    </div>
-
-                                    <div>
-                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Data Nascimento</label>
-                                        <input type="date" value={newClient.birthDate || ''} onChange={e => setNewClient({ ...newClient, birthDate: e.target.value })} className="w-full h-10 px-3 rounded-lg border border-gray-200 focus:ring-2 focus:ring-primary/20 outline-none" />
-                                    </div>
-                                    {/* Type Removed */}
-
-                                    <div>
-                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Telefone</label>
-                                        <input
-                                            value={newClient.phone}
-                                            onChange={e => setNewClient({ ...newClient, phone: formatPhone(e.target.value) })}
-                                            className="w-full h-10 px-3 rounded-lg border border-gray-200 focus:ring-2 focus:ring-primary/20 outline-none transition-all font-mono text-sm"
-                                            placeholder="(00) 00000-0000"
-                                            maxLength={15}
-                                        />
-                                    </div>
-                                    <div className="col-span-1 md:col-span-2">
-                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-2">
-                                            {newClient.id && !newClient.profileType ? 'Cliente Legado (Medidas Antigas)' : 'Tipo de Cliente'}
-                                        </label>
-                                        {(!newClient.id || newClient.profileType) ? (
-                                            <div className="flex gap-4">
-                                                <button
-                                                    onClick={() => setNewClient({ ...newClient, profileType: 'Comum' })}
-                                                    className={`flex-1 py-3 rounded-xl border font-bold text-xs uppercase tracking-widest transition-all ${newClient.profileType !== 'Debutante' ? 'bg-navy text-white border-navy shadow-lg' : 'bg-white text-gray-400 border-gray-200'}`}
+                                    <div className="grid grid-cols-3 gap-2">
+                                        {(!selectedClient.profileType
+                                            ? LEGACY_FIELDS
+                                            : selectedClient.profileType === 'Debutante'
+                                            ? DEBUTANTE_FIELDS
+                                            : COMMON_FIELDS
+                                        )
+                                            .filter(m => {
+                                                const val = selectedClient.measurements?.[m.k as keyof typeof selectedClient.measurements];
+                                                return val && val !== '' && val !== '0';
+                                            })
+                                            .map((m) => (
+                                                <div
+                                                    key={m.k}
+                                                    className="bg-slate-50/80 rounded-lg p-2 border border-slate-100 text-center"
                                                 >
-                                                    Comum
-                                                </button>
-                                                <button
-                                                    onClick={() => setNewClient({ ...newClient, profileType: 'Debutante' })}
-                                                    className={`flex-1 py-3 rounded-xl border font-bold text-xs uppercase tracking-widest transition-all ${newClient.profileType === 'Debutante' ? 'bg-navy text-white border-navy shadow-lg' : 'bg-white text-gray-400 border-gray-200'}`}
-                                                >
-                                                    Debutante
-                                                </button>
-                                            </div>
-                                        ) : (
-                                            <div className="p-3 bg-gray-50 rounded-xl border border-dashed border-gray-200 text-xs text-gray-500 font-medium italic">
-                                                Este cliente foi cadastrado antes do novo sistema de medidas. Suas medidas originais serão preservadas.
-                                            </div>
-                                        )}
-                                    </div>
-
-                                    <div>
-                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Email</label>
-                                        <input value={newClient.email} onChange={e => setNewClient({ ...newClient, email: e.target.value })} className="w-full h-10 px-3 rounded-lg border border-gray-200 focus:ring-2 focus:ring-primary/20 outline-none" placeholder="cliente@email.com" />
-                                    </div>
-
-                                    <div className="col-span-1 md:col-span-2 pt-4">
-                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-3 flex items-center gap-2">
-                                            <span className="material-symbols-outlined text-base">straighten</span> Medidas ({newClient.profileType})
-                                        </label>
-                                        <div className="grid grid-cols-3 md:grid-cols-4 gap-3">
-                                            {(!newClient.profileType ? LEGACY_FIELDS : (newClient.profileType === 'Debutante' ? DEBUTANTE_FIELDS : COMMON_FIELDS)).map((m) => (
-                                                <div key={m.k}>
-                                                    <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1" title={m.k}>{m.l}</label>
-                                                    <input
-                                                        value={newClient.measurements?.[m.k as keyof typeof newClient.measurements] || ''}
-                                                        onChange={e => setNewClient({
-                                                            ...newClient,
-                                                            measurements: { ...newClient.measurements, [m.k]: e.target.value }
-                                                        })}
-                                                        className="w-full h-9 px-2 text-center rounded-lg border border-gray-200 focus:ring-2 focus:ring-primary/20 outline-none text-sm font-bold text-navy"
-                                                    />
+                                                    <p className="text-[10px] text-slate-400 font-medium uppercase truncate">
+                                                        {m.l}
+                                                    </p>
+                                                    <p className="text-[12.5px] font-bold text-navy tabular-nums mt-0.5">
+                                                        {selectedClient.measurements?.[m.k as keyof typeof selectedClient.measurements]}
+                                                    </p>
                                                 </div>
                                             ))}
-                                        </div>
+                                        {(!selectedClient.measurements ||
+                                            Object.values(selectedClient.measurements).every(v => !v || v === '' || v === '0')) && (
+                                            <p className="col-span-full text-center text-[12px] text-slate-400 py-6">
+                                                Nenhuma medida registrada.
+                                            </p>
+                                        )}
                                     </div>
                                 </div>
+                            </div>
 
-                                <div className="flex justify-end gap-2 pt-4 border-t border-gray-100">
-                                    <button onClick={() => setIsModalOpen(false)} className="h-10 px-4 rounded-lg border border-gray-200 font-bold text-gray-600 hover:bg-gray-50">Cancelar</button>
-                                    <button onClick={handleSave} className="h-10 px-6 rounded-lg bg-primary text-white font-bold hover:bg-blue-700">Salvar Cliente</button>
-                                </div>
+                            {/* Rental History */}
+                            <div className="bg-white rounded-xl border border-slate-200/80 p-4">
+                                <h3 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400 mb-3.5 flex items-center gap-1.5">
+                                    <span className="material-symbols-outlined text-[15px]">history_edu</span>
+                                    Histórico de locações
+                                </h3>
+
+                                {contracts?.filter(c => c.clientId === selectedClient.id).length === 0 ? (
+                                    <p className="text-slate-400 text-[12.5px] py-3">Nenhuma locação registrada.</p>
+                                ) : (
+                                    <div className="divide-y divide-slate-100">
+                                        {contracts
+                                            ?.filter(c => c.clientId === selectedClient.id)
+                                            .sort((a, b) => new Date(b.startDate).getTime() - new Date(a.startDate).getTime())
+                                            .map((contract) => {
+                                                const isActiveOrScheduled =
+                                                    contract.status === 'Ativo' || contract.status === 'Agendado';
+                                                const isCancelled = contract.status === 'Cancelado';
+
+                                                return (
+                                                    <button
+                                                        type="button"
+                                                        key={contract.id}
+                                                        onClick={() => {
+                                                            setSelectedContractId(contract.id);
+                                                            navigateTo('contracts');
+                                                        }}
+                                                        className="w-full text-left flex items-center justify-between py-2.5 px-2 -mx-2 rounded-lg first:pt-1.5 last:pb-1.5 gap-3 hover:bg-slate-50 transition-colors cursor-pointer"
+                                                    >
+                                                        <div className="flex items-center gap-2.5 min-w-0">
+                                                            <span
+                                                                className={`size-2 rounded-full shrink-0 ${
+                                                                    isActiveOrScheduled
+                                                                        ? 'bg-emerald-500'
+                                                                        : isCancelled
+                                                                        ? 'bg-red-400'
+                                                                        : 'bg-slate-400'
+                                                                }`}
+                                                            />
+                                                            <div className="min-w-0">
+                                                                <p className="text-[12.5px] font-semibold text-navy truncate">
+                                                                    {contract.contractType === 'Venda' ? 'Venda' : 'Locação'} #
+                                                                    {contract.customId || (contract.number ? `CN-${contract.number}` : contract.id.slice(-4))}
+                                                                </p>
+                                                                <p className="text-[11px] text-slate-400 tabular-nums">
+                                                                    {contract.startDate ? new Date(contract.startDate).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : '-'} ·{' '}
+                                                                    {formatBRL(contract.totalValue)}
+                                                                </p>
+                                                            </div>
+                                                        </div>
+
+                                                        <span
+                                                            className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold shrink-0 ${
+                                                                isActiveOrScheduled
+                                                                    ? 'bg-emerald-50 text-emerald-700'
+                                                                    : isCancelled
+                                                                    ? 'bg-red-50 text-red-600'
+                                                                    : 'bg-slate-100 text-slate-600'
+                                                            }`}
+                                                        >
+                                                            {contract.status}
+                                                        </span>
+                                                    </button>
+                                                );
+                                            })}
+                                    </div>
+                                )}
                             </div>
                         </div>
                     </div>
-                )
-            }
+                </div>
+            )}
+
+            {/* Modal Novo / Editar Cliente */}
+            {isModalOpen && (
+                <div
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 backdrop-blur-[2px] p-4"
+                    onClick={() => setIsModalOpen(false)}
+                >
+                    <div
+                        className="bg-white rounded-xl border border-slate-200 shadow-2xl w-full max-w-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+                            <h2 className="text-base font-bold text-navy">
+                                {newClient.id ? 'Editar cliente' : 'Novo cliente'}
+                            </h2>
+                            <button
+                                onClick={() => setIsModalOpen(false)}
+                                className="size-7 rounded-md flex items-center justify-center text-slate-400 hover:text-navy hover:bg-slate-100 transition-colors"
+                            >
+                                <span className="material-symbols-outlined text-[18px]">close</span>
+                            </button>
+                        </div>
+
+                        <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                                <div className="col-span-1 md:col-span-2">
+                                    <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                        Nome completo *
+                                    </label>
+                                    <input
+                                        value={newClient.name || ''}
+                                        onChange={e => setNewClient({ ...newClient, name: e.target.value })}
+                                        className="w-full h-9 px-3 rounded-lg border border-slate-200 focus:border-slate-400 outline-none text-[13px] text-navy"
+                                        placeholder="Ex: João da Silva"
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                        Telefone *
+                                    </label>
+                                    <input
+                                        value={newClient.phone || ''}
+                                        onChange={e => setNewClient({ ...newClient, phone: formatPhone(e.target.value) })}
+                                        className="w-full h-9 px-3 rounded-lg border border-slate-200 focus:border-slate-400 outline-none text-[13px] text-navy tabular-nums"
+                                        placeholder="(00) 00000-0000"
+                                        maxLength={15}
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                        Email
+                                    </label>
+                                    <input
+                                        value={newClient.email || ''}
+                                        onChange={e => setNewClient({ ...newClient, email: e.target.value })}
+                                        className="w-full h-9 px-3 rounded-lg border border-slate-200 focus:border-slate-400 outline-none text-[13px] text-navy"
+                                        placeholder="cliente@email.com"
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                        CPF
+                                    </label>
+                                    <input
+                                        value={newClient.cpf || ''}
+                                        onChange={e => setNewClient({ ...newClient, cpf: formatCPF(e.target.value) })}
+                                        className="w-full h-9 px-3 rounded-lg border border-slate-200 focus:border-slate-400 outline-none text-[13px] text-navy tabular-nums"
+                                        placeholder="000.000.000-00"
+                                        maxLength={14}
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                        RG
+                                    </label>
+                                    <input
+                                        value={newClient.rg || ''}
+                                        onChange={e => setNewClient({ ...newClient, rg: e.target.value })}
+                                        className="w-full h-9 px-3 rounded-lg border border-slate-200 focus:border-slate-400 outline-none text-[13px] text-navy tabular-nums"
+                                        placeholder="RG"
+                                        maxLength={20}
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                        CEP
+                                    </label>
+                                    <input
+                                        value={newClient.zip || ''}
+                                        onChange={e => handleCEPChange(e.target.value)}
+                                        className="w-full h-9 px-3 rounded-lg border border-slate-200 focus:border-slate-400 outline-none text-[13px] text-navy tabular-nums"
+                                        placeholder="00000-000"
+                                        maxLength={9}
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                        Bairro
+                                    </label>
+                                    <input
+                                        value={newClient.neighborhood || ''}
+                                        onChange={e => setNewClient({ ...newClient, neighborhood: e.target.value })}
+                                        className="w-full h-9 px-3 rounded-lg border border-slate-200 focus:border-slate-400 outline-none text-[13px] text-navy"
+                                    />
+                                </div>
+
+                                <div className="col-span-1 md:col-span-2">
+                                    <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                        Endereço (Rua, Av, etc.)
+                                    </label>
+                                    <input
+                                        value={newClient.address || ''}
+                                        onChange={e => setNewClient({ ...newClient, address: e.target.value })}
+                                        className="w-full h-9 px-3 rounded-lg border border-slate-200 focus:border-slate-400 outline-none text-[13px] text-navy"
+                                        placeholder="Rua das Flores, 123"
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                        Cidade
+                                    </label>
+                                    <input
+                                        value={newClient.city || ''}
+                                        onChange={e => setNewClient({ ...newClient, city: e.target.value })}
+                                        className="w-full h-9 px-3 rounded-lg border border-slate-200 focus:border-slate-400 outline-none text-[13px] text-navy"
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                        Estado (UF)
+                                    </label>
+                                    <input
+                                        value={newClient.state || ''}
+                                        onChange={e => setNewClient({ ...newClient, state: e.target.value })}
+                                        className="w-full h-9 px-3 rounded-lg border border-slate-200 focus:border-slate-400 outline-none text-[13px] text-navy uppercase"
+                                        maxLength={2}
+                                        placeholder="PA"
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                        Data de nascimento
+                                    </label>
+                                    <input
+                                        type="date"
+                                        value={newClient.birthDate || ''}
+                                        onChange={e => setNewClient({ ...newClient, birthDate: e.target.value })}
+                                        className="w-full h-9 px-3 rounded-lg border border-slate-200 focus:border-slate-400 outline-none text-[13px] text-navy"
+                                    />
+                                </div>
+
+                                <div className="col-span-1 md:col-span-2 pt-1">
+                                    <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-2">
+                                        {newClient.id && !newClient.profileType ? 'Cliente Legado (Medidas Antigas)' : 'Tipo de Cliente'}
+                                    </label>
+                                    {(!newClient.id || newClient.profileType) ? (
+                                        <div className="grid grid-cols-2 gap-2.5">
+                                            <button
+                                                type="button"
+                                                onClick={() => setNewClient({ ...newClient, profileType: 'Comum' })}
+                                                className={`h-9 rounded-lg border text-[12.5px] font-semibold transition-colors ${
+                                                    newClient.profileType !== 'Debutante'
+                                                        ? 'bg-navy text-white border-navy'
+                                                        : 'bg-white text-slate-500 border-slate-200 hover:text-navy'
+                                                }`}
+                                            >
+                                                Comum
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setNewClient({ ...newClient, profileType: 'Debutante' })}
+                                                className={`h-9 rounded-lg border text-[12.5px] font-semibold transition-colors ${
+                                                    newClient.profileType === 'Debutante'
+                                                        ? 'bg-navy text-white border-navy'
+                                                        : 'bg-white text-slate-500 border-slate-200 hover:text-navy'
+                                                }`}
+                                            >
+                                                Debutante
+                                            </button>
+                                        </div>
+                                    ) : (
+                                        <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-[12px] text-slate-500">
+                                            Este cliente foi cadastrado antes do novo sistema de medidas. Suas medidas originais serão preservadas.
+                                        </div>
+                                    )}
+                                </div>
+
+                                <div className="col-span-1 md:col-span-2 pt-2">
+                                    <label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
+                                        <span className="material-symbols-outlined text-[15px]">straighten</span>
+                                        Medidas ({newClient.profileType || 'Legado'})
+                                    </label>
+                                    <div className="grid grid-cols-3 md:grid-cols-5 gap-2.5">
+                                        {(!newClient.profileType
+                                            ? LEGACY_FIELDS
+                                            : newClient.profileType === 'Debutante'
+                                            ? DEBUTANTE_FIELDS
+                                            : COMMON_FIELDS
+                                        ).map((m) => (
+                                            <div key={m.k}>
+                                                <label
+                                                    className="block text-[10px] font-medium text-slate-400 uppercase mb-1 truncate"
+                                                    title={m.l}
+                                                >
+                                                    {m.l}
+                                                </label>
+                                                <input
+                                                    value={newClient.measurements?.[m.k as keyof typeof newClient.measurements] || ''}
+                                                    onChange={e =>
+                                                        setNewClient({
+                                                            ...newClient,
+                                                            measurements: { ...newClient.measurements, [m.k]: e.target.value }
+                                                        })
+                                                    }
+                                                    className="w-full h-8 px-2 text-center rounded-lg border border-slate-200 focus:border-slate-400 outline-none text-[12.5px] font-semibold text-navy tabular-nums"
+                                                />
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="px-6 py-3.5 border-t border-slate-100 bg-slate-50/50 flex justify-end gap-2">
+                            <button
+                                onClick={() => setIsModalOpen(false)}
+                                className="h-9 px-4 rounded-lg border border-slate-200 bg-white text-[12.5px] font-medium text-slate-600 hover:bg-slate-50 transition-colors"
+                            >
+                                Cancelar
+                            </button>
+                            <button
+                                onClick={handleSave}
+                                className="h-9 px-4 rounded-lg bg-navy text-white text-[12.5px] font-semibold hover:bg-slate-800 transition-colors"
+                            >
+                                Salvar cliente
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* Confirmation Modal */}
             <ConfirmationModal
@@ -633,6 +1278,12 @@ export default function Clients() {
                 confirmText="Excluir Cliente"
                 isDangerous={true}
             />
-        </div >
+
+            <NewAppointmentModal
+                isOpen={!!apptClientId}
+                onClose={() => setApptClientId(null)}
+                initialClientId={apptClientId || undefined}
+            />
+        </div>
     );
 }

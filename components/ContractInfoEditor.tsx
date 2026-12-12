@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../contexts/AppContext';
 import { useToast } from '../contexts/ToastContext';
-import { Contract, EventType } from '../types';
+import { Contract } from '../types';
 
 interface ContractInfoEditorProps {
     contract: Contract;
@@ -13,24 +13,23 @@ export default function ContractInfoEditor({ contract, isOpen, onClose }: Contra
     const { updateContract } = useApp();
     const { showToast } = useToast();
 
-    // Basic Info State
     const [startDate, setStartDate] = useState(contract.startDate?.split('T')[0] || '');
     const [endDate, setEndDate] = useState(contract.endDate?.split('T')[0] || '');
     const [eventDate, setEventDate] = useState(contract.eventDate?.split('T')[0] || '');
     const [eventType, setEventType] = useState(contract.eventType || '');
     const [eventLocation, setEventLocation] = useState(contract.eventLocation || '');
 
-    // Financial State
     const [totalValue, setTotalValue] = useState(contract.totalValue || 0);
     const [paidAmount, setPaidAmount] = useState(contract.paidAmount || 0);
-    const [discount, setDiscount] = useState(0); // Optional: if we want to add to existing, for now let's just let edit total
     const [paymentMethod, setPaymentMethod] = useState(contract.paymentMethod || 'Pix');
 
     const [observations, setObservations] = useState(contract.observations || '');
     const [isSaving, setIsSaving] = useState(false);
 
-    // Categories for EventType (Matching NewContractModal or standard list)
-    const eventTypes = ['Casamento', 'Formatura', '15 Anos', 'Debutante', 'Corporativo', 'Outro'];
+    const baseEventTypes = ['Casamento', 'Formatura', '15 Anos', 'Debutante', 'Noivado', 'Corporativo', 'Outro'];
+    const eventTypes = contract.eventType && !baseEventTypes.includes(contract.eventType)
+        ? [...baseEventTypes, contract.eventType]
+        : baseEventTypes;
 
     const handleSave = async () => {
         setIsSaving(true);
@@ -61,141 +60,173 @@ export default function ContractInfoEditor({ contract, isOpen, onClose }: Contra
 
     if (!isOpen) return null;
 
+    const balance = totalValue - paidAmount;
+
     return (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-md p-4 animate-in fade-in duration-300">
-            <div className="bg-white w-full max-w-2xl max-h-[90vh] rounded-[2rem] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-300">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/40 backdrop-blur-[2px] p-4 animate-in fade-in duration-200">
+            <div className="bg-white w-full max-w-2xl max-h-[90vh] rounded-xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
                 {/* Header */}
-                <div className="p-6 md:p-8 border-b border-gray-100 flex justify-between items-center bg-gradient-to-r from-gray-50 to-white shrink-0">
-                    <div className="flex items-center gap-4">
-                        <div className="size-12 rounded-2xl bg-navy text-white flex items-center justify-center shadow-lg shadow-navy/20">
-                            <span className="material-symbols-outlined">edit_note</span>
-                        </div>
-                        <div>
-                            <h2 className="text-xl font-black text-navy uppercase tracking-tight">Editar Dados do Contrato</h2>
-                            <p className="text-xs text-gray-500 font-bold uppercase tracking-widest mt-0.5">#{contract.number || contract.id}</p>
-                        </div>
+                <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center bg-white shrink-0">
+                    <div>
+                        <h2 className="text-base font-bold text-navy tracking-tight">Editar Dados do Contrato</h2>
+                        <p className="text-[12px] text-slate-400 tabular-nums mt-0.5">
+                            Contrato #{contract.customId || (contract.number ? `CN-${contract.number}` : contract.id.slice(-6))}
+                        </p>
                     </div>
                     <button
+                        type="button"
                         onClick={onClose}
-                        className="size-10 rounded-xl hover:bg-gray-100 flex items-center justify-center text-gray-400 hover:text-navy transition-all border border-transparent hover:border-gray-200"
+                        className="size-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-400 hover:text-navy transition-colors"
                     >
-                        <span className="material-symbols-outlined">close</span>
+                        <span className="material-symbols-outlined text-[18px]">close</span>
                     </button>
                 </div>
 
                 {/* Form Body */}
-                <div className="flex-1 overflow-y-auto p-6 md:p-8 space-y-8 custom-scrollbar">
+                <div className="flex-1 overflow-y-auto p-6 space-y-6">
                     {/* Dates Section */}
-                    <div className="space-y-4">
-                        <h3 className="text-[10px] font-black text-navy/40 uppercase tracking-[0.2em] flex items-center gap-2">
-                            <span className="material-symbols-outlined text-sm">calendar_month</span>
+                    <div className="space-y-3">
+                        <h3 className="text-[11px] font-semibold text-slate-400 uppercase tracking-[0.08em] flex items-center gap-1.5">
+                            <span className="material-symbols-outlined text-[15px]">calendar_month</span>
                             Datas e Prazos
                         </h3>
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                            <div className="space-y-1.5">
-                                <label className="text-[10px] font-black text-gray-400 uppercase tracking-wider ml-1">Retirada</label>
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                            <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                    Retirada
+                                </label>
                                 <input
                                     type="date"
                                     value={startDate}
                                     onChange={e => setStartDate(e.target.value)}
-                                    className="w-full h-12 px-4 rounded-2xl bg-gray-50 border border-gray-200 focus:bg-white focus:ring-4 focus:ring-primary/10 focus:border-primary outline-none transition-all font-bold text-navy"
+                                    className="w-full h-9 px-3 rounded-lg bg-slate-50/70 border border-slate-200 focus:bg-white focus:border-slate-400 outline-none transition-colors text-[13px] font-medium text-navy tabular-nums"
                                 />
                             </div>
-                            <div className="space-y-1.5">
-                                <label className="text-[10px] font-black text-gray-400 uppercase tracking-wider ml-1">Devolução</label>
+                            <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                    Devolução
+                                </label>
                                 <input
                                     type="date"
                                     value={endDate}
                                     onChange={e => setEndDate(e.target.value)}
-                                    className="w-full h-12 px-4 rounded-2xl bg-gray-50 border border-gray-200 focus:bg-white focus:ring-4 focus:ring-primary/10 focus:border-primary outline-none transition-all font-bold text-navy"
+                                    className="w-full h-9 px-3 rounded-lg bg-slate-50/70 border border-slate-200 focus:bg-white focus:border-slate-400 outline-none transition-colors text-[13px] font-medium text-navy tabular-nums"
                                 />
                             </div>
-                            <div className="space-y-1.5">
-                                <label className="text-[10px] font-black text-gray-400 uppercase tracking-wider ml-1">Data do Evento</label>
+                            <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                    Data do Evento
+                                </label>
                                 <input
                                     type="date"
                                     value={eventDate}
                                     onChange={e => setEventDate(e.target.value)}
-                                    className="w-full h-12 px-4 rounded-2xl bg-gray-50 border border-gray-100 focus:bg-white focus:ring-4 focus:ring-emerald-500/10 focus:border-emerald-500 outline-none transition-all font-bold text-navy shadow-sm"
+                                    className="w-full h-9 px-3 rounded-lg bg-slate-50/70 border border-slate-200 focus:bg-white focus:border-slate-400 outline-none transition-colors text-[13px] font-medium text-navy tabular-nums"
                                 />
                             </div>
                         </div>
                     </div>
 
                     {/* Event Info */}
-                    <div className="space-y-4">
-                        <h3 className="text-[10px] font-black text-navy/40 uppercase tracking-[0.2em] flex items-center gap-2">
-                            <span className="material-symbols-outlined text-sm">celebration</span>
+                    <div className="space-y-3 pt-4 border-t border-slate-100">
+                        <h3 className="text-[11px] font-semibold text-slate-400 uppercase tracking-[0.08em] flex items-center gap-1.5">
+                            <span className="material-symbols-outlined text-[15px]">celebration</span>
                             Informações do Evento
                         </h3>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <div className="space-y-1.5">
-                                <label className="text-[10px] font-black text-gray-400 uppercase tracking-wider ml-1">Ocasião</label>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                    Ocasião
+                                </label>
                                 <select
                                     value={eventType}
                                     onChange={e => setEventType(e.target.value)}
-                                    className="w-full h-12 px-4 rounded-2xl bg-gray-50 border border-gray-200 focus:bg-white focus:ring-4 focus:ring-primary/10 focus:border-primary outline-none transition-all font-bold text-navy appearance-none"
+                                    className="w-full h-9 px-3 rounded-lg bg-slate-50/70 border border-slate-200 focus:bg-white focus:border-slate-400 outline-none transition-colors text-[13px] font-medium text-navy"
                                 >
-                                    {eventTypes.map(t => <option key={t} value={t}>{t}</option>)}
+                                    {eventTypes.map(t => (
+                                        <option key={t} value={t}>{t}</option>
+                                    ))}
                                 </select>
                             </div>
-                            <div className="space-y-1.5">
-                                <label className="text-[10px] font-black text-gray-400 uppercase tracking-wider ml-1">Local do Evento</label>
+                            <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                    Local do Evento
+                                </label>
                                 <input
                                     type="text"
                                     value={eventLocation}
                                     onChange={e => setEventLocation(e.target.value)}
                                     placeholder="Ex: Maison Buffet"
-                                    className="w-full h-12 px-4 rounded-2xl bg-gray-50 border border-gray-200 focus:bg-white focus:ring-4 focus:ring-primary/10 focus:border-primary outline-none transition-all font-bold text-navy"
+                                    className="w-full h-9 px-3 rounded-lg bg-slate-50/70 border border-slate-200 focus:bg-white focus:border-slate-400 outline-none transition-colors text-[13px] text-navy"
                                 />
                             </div>
                         </div>
                     </div>
 
                     {/* Financial Section */}
-                    <div className="space-y-4">
-                        <h3 className="text-[10px] font-black text-navy/40 uppercase tracking-[0.2em] flex items-center gap-2">
-                            <span className="material-symbols-outlined text-sm">payments</span>
+                    <div className="space-y-3 pt-4 border-t border-slate-100">
+                        <h3 className="text-[11px] font-semibold text-slate-400 uppercase tracking-[0.08em] flex items-center gap-1.5">
+                            <span className="material-symbols-outlined text-[15px]">payments</span>
                             Financeiro
                         </h3>
-                        <div className="p-6 bg-navy/[0.02] rounded-[2rem] border border-navy/5 space-y-6">
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                <div className="space-y-1.5">
-                                    <label className="text-[10px] font-black text-gray-400 uppercase tracking-wider ml-1">Valor Total</label>
+                        <div className="p-4 bg-slate-50/70 rounded-xl border border-slate-200/80 space-y-4">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                        Valor Total
+                                    </label>
                                     <div className="relative">
-                                        <span className="absolute left-4 top-1/2 -translate-y-1/2 text-navy font-bold text-sm">R$</span>
+                                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-medium text-xs">R$</span>
                                         <input
                                             type="number"
                                             value={totalValue}
                                             onChange={e => setTotalValue(parseFloat(e.target.value) || 0)}
-                                            className="w-full h-12 pl-12 pr-4 rounded-2xl bg-white border border-gray-200 focus:ring-4 focus:ring-primary/10 focus:border-primary outline-none transition-all font-black text-navy text-lg shadow-sm"
+                                            className="w-full h-9 pl-9 pr-3 rounded-lg bg-white border border-slate-200 focus:border-slate-400 outline-none transition-colors font-semibold text-navy text-sm tabular-nums"
                                         />
                                     </div>
                                 </div>
-                                <div className="space-y-1.5">
-                                    <label className="text-[10px] font-black text-blue-600 uppercase tracking-wider ml-1">Valor Pago (Entrada)</label>
+                                <div>
+                                    <div className="flex items-center justify-between mb-1">
+                                        <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                                            Valor Pago (Entrada)
+                                        </label>
+                                        {paidAmount < totalValue && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setPaidAmount(totalValue)}
+                                                className="text-[10.5px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded hover:bg-emerald-100 transition-colors"
+                                            >
+                                                Quitar 100%
+                                            </button>
+                                        )}
+                                    </div>
                                     <div className="relative">
-                                        <span className="absolute left-4 top-1/2 -translate-y-1/2 text-blue-500 font-bold text-sm">R$</span>
+                                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-medium text-xs">R$</span>
                                         <input
                                             type="number"
                                             value={paidAmount}
                                             onChange={e => setPaidAmount(parseFloat(e.target.value) || 0)}
-                                            className="w-full h-12 pl-12 pr-4 rounded-2xl bg-blue-50 border border-blue-100 focus:ring-4 focus:ring-blue-100 focus:border-blue-400 outline-none transition-all font-black text-navy text-lg"
+                                            className="w-full h-9 pl-9 pr-3 rounded-lg bg-white border border-slate-200 focus:border-slate-400 outline-none transition-colors font-semibold text-navy text-sm tabular-nums"
                                         />
                                     </div>
                                 </div>
                             </div>
 
-                            <div className="space-y-1.5">
-                                <label className="text-[10px] font-black text-gray-400 uppercase tracking-wider ml-1">Forma de Pagamento</label>
+                            <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1.5">
+                                    Forma de Pagamento
+                                </label>
                                 <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
                                     {['Pix', 'Dinheiro', 'Crédito', 'Débito', 'Link'].map(method => (
                                         <button
                                             key={method}
+                                            type="button"
                                             onClick={() => setPaymentMethod(method)}
-                                            className={`h-11 rounded-xl font-bold text-[10px] uppercase border transition-all flex flex-col items-center justify-center gap-1 ${paymentMethod === method
-                                                ? 'bg-navy border-navy text-white shadow-lg ring-4 ring-navy/5 scale-[1.02]'
-                                                : 'bg-white border-gray-100 text-gray-500 hover:border-navy/20 hover:bg-gray-50'}`}
+                                            className={`h-8 rounded-lg text-[12px] font-medium border transition-colors ${
+                                                paymentMethod === method
+                                                    ? 'bg-navy border-navy text-white'
+                                                    : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300 hover:bg-slate-50'
+                                            }`}
                                         >
                                             {method}
                                         </button>
@@ -203,51 +234,52 @@ export default function ContractInfoEditor({ contract, isOpen, onClose }: Contra
                                 </div>
                             </div>
 
-                            <div className="pt-4 border-t border-navy/5 flex justify-between items-center px-2">
-                                <span className="text-[11px] font-bold text-gray-400 uppercase tracking-widest">Saldo Devedor:</span>
-                                <span className={`text-xl font-black ${totalValue - paidAmount > 0 ? 'text-red-500' : 'text-emerald-500'}`}>
-                                    R$ {(totalValue - paidAmount).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                            <div className="pt-3 border-t border-slate-200/80 flex justify-between items-center">
+                                <span className="text-xs font-medium text-slate-500">Saldo Devedor</span>
+                                <span className={`text-base font-bold tabular-nums ${balance > 0 ? 'text-red-600' : 'text-emerald-600'}`}>
+                                    R$ {balance.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                                 </span>
                             </div>
                         </div>
                     </div>
 
                     {/* Observations */}
-                    <div className="space-y-4">
-                        <h3 className="text-[10px] font-black text-navy/40 uppercase tracking-[0.2em] flex items-center gap-2">
-                            <span className="material-symbols-outlined text-sm">notes</span>
+                    <div className="space-y-2 pt-4 border-t border-slate-100">
+                        <label className="block text-[11px] font-semibold text-slate-400 uppercase tracking-[0.08em]">
                             Observações Gerais
-                        </h3>
+                        </label>
                         <textarea
                             value={observations}
                             onChange={e => setObservations(e.target.value)}
                             placeholder="Notas técnicas, ajustes solicitados ou detalhes financeiros extras..."
-                            className="w-full min-h-[100px] p-4 rounded-2xl bg-gray-50 border border-gray-100 focus:bg-white focus:ring-4 focus:ring-primary/10 focus:border-primary outline-none transition-all font-medium text-navy text-sm resize-none"
+                            className="w-full min-h-[88px] p-3 rounded-lg bg-slate-50/70 border border-slate-200 focus:bg-white focus:border-slate-400 outline-none transition-colors text-[13px] text-navy resize-none"
                         />
                     </div>
                 </div>
 
                 {/* Footer Actions */}
-                <div className="p-6 md:p-8 border-t border-gray-100 bg-gray-50/50 flex flex-col sm:flex-row gap-4 justify-between items-center shrink-0">
+                <div className="px-6 py-3.5 border-t border-slate-100 bg-slate-50/60 flex justify-end gap-2 shrink-0">
                     <button
+                        type="button"
                         onClick={onClose}
-                        className="w-full sm:w-auto px-8 py-4 rounded-2xl font-black text-gray-400 hover:text-navy hover:bg-white transition-all text-xs uppercase tracking-widest"
+                        className="h-9 px-4 rounded-lg border border-slate-200 bg-white text-[12.5px] font-medium text-slate-600 hover:bg-slate-50 transition-colors"
                     >
-                        Descartar
+                        Cancelar
                     </button>
                     <button
+                        type="button"
                         onClick={handleSave}
                         disabled={isSaving}
-                        className="w-full sm:w-auto px-10 py-4 rounded-2xl bg-navy text-white font-black shadow-2xl shadow-navy/20 hover:bg-primary active:scale-95 transition-all flex items-center justify-center gap-3 text-xs uppercase tracking-widest"
+                        className="h-9 px-4 rounded-lg bg-navy text-white text-[12.5px] font-semibold hover:bg-slate-800 disabled:opacity-60 transition-colors flex items-center gap-1.5"
                     >
                         {isSaving ? (
                             <>
-                                <div className="size-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
+                                <span className="size-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin"></span>
                                 Salvando...
                             </>
                         ) : (
                             <>
-                                <span className="material-symbols-outlined text-[18px]">check_circle</span>
+                                <span className="material-symbols-outlined text-[16px]">check</span>
                                 Salvar Alterações
                             </>
                         )}

@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useApp } from '../contexts/AppContext';
-import { Appointment, Client, AppointmentType } from '../types';
+import { useToast } from '../contexts/ToastContext';
+import { Appointment, AppointmentType } from '../types';
 
 interface NewAppointmentModalProps {
     isOpen: boolean;
@@ -19,38 +20,55 @@ const APPOINTMENT_TYPES: { type: AppointmentType; icon: string; label: string; d
 ];
 
 export default function NewAppointmentModal({ isOpen, onClose, initialDate, initialClientId }: NewAppointmentModalProps) {
-    const { clients, addAppointment, addClient } = useApp();
+    const { clients, addAppointment } = useApp();
+    const { showToast } = useToast();
 
-    // Form State
     const [clientId, setClientId] = useState(initialClientId || '');
+    const [crmSearch, setCrmSearch] = useState('');
     const [date, setDate] = useState(initialDate || '');
     const [time, setTime] = useState('');
     const [type, setType] = useState<AppointmentType>('Primeira Visita');
     const [notes, setNotes] = useState('');
+    const [isSaving, setIsSaving] = useState(false);
 
-    // Update state if props change
-    React.useEffect(() => {
-        if (isOpen) {
-            if (initialDate) setDate(initialDate);
-            if (initialClientId) setClientId(initialClientId);
-        }
-    }, [isOpen, initialDate, initialClientId]);
-
-    // Mode State
     const [entryMode, setEntryMode] = useState<'search' | 'quick'>(initialClientId ? 'search' : 'quick');
     const [clientName, setClientName] = useState('');
 
+    React.useEffect(() => {
+        if (isOpen) {
+            setDate(initialDate || '');
+            setClientId(initialClientId || '');
+            setEntryMode(initialClientId ? 'search' : 'quick');
+            setCrmSearch('');
+            setClientName('');
+        }
+    }, [isOpen, initialDate, initialClientId]);
+
+    const filteredCrmClients = useMemo(() => {
+        if (!crmSearch.trim()) return clients;
+        const q = crmSearch.toLowerCase();
+        const digits = q.replace(/\D/g, '');
+        return clients.filter(c => {
+            const nameMatch = (c.name || '').toLowerCase().includes(q);
+            const phoneDigits = (c.phone || '').replace(/\D/g, '');
+            const cpfDigits = (c.cpf || '').replace(/\D/g, '');
+            return nameMatch || (digits && (phoneDigits.includes(digits) || cpfDigits.includes(digits)));
+        });
+    }, [clients, crmSearch]);
+
     if (!isOpen) return null;
 
-    const handleSave = () => {
+    const handleSave = async () => {
         if (entryMode === 'search' && !clientId) return;
-        if (entryMode === 'quick' && !clientName) return;
+        if (entryMode === 'quick' && !clientName.trim()) return;
         if (!date || !time) return;
+
+        const selectedCrmClient = entryMode === 'search' ? clients.find(c => c.id === clientId) : undefined;
 
         const newAppointment: Appointment = {
             id: `APT-${Date.now()}`,
             clientId: entryMode === 'search' ? clientId : undefined,
-            clientName: entryMode === 'quick' ? clientName : undefined,
+            clientName: entryMode === 'quick' ? clientName.trim() : selectedCrmClient?.name,
             date,
             time,
             type,
@@ -58,54 +76,73 @@ export default function NewAppointmentModal({ isOpen, onClose, initialDate, init
             status: 'Agendado'
         };
 
-        addAppointment(newAppointment);
-        setClientId('');
-        setClientName('');
-        setDate('');
-        setTime('');
-        setNotes('');
-        onClose();
+        setIsSaving(true);
+        try {
+            await addAppointment(newAppointment);
+            showToast('success', 'Agendamento salvo com sucesso!');
+            setClientId('');
+            setCrmSearch('');
+            setClientName('');
+            setDate('');
+            setTime('');
+            setNotes('');
+            onClose();
+        } catch (error) {
+            showToast('error', 'Erro ao criar agendamento.');
+        } finally {
+            setIsSaving(false);
+        }
     };
+
+    const isDisabled = isSaving || (entryMode === 'search' ? !clientId : !clientName.trim()) || !date || !time;
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            {/* Backdrop - Standard Gray Overlay */}
-            <div className="absolute inset-0 bg-black/50 transition-opacity duration-300" onClick={onClose} />
+            <div className="absolute inset-0 bg-slate-950/40 backdrop-blur-[2px]" onClick={onClose} />
 
-            {/* Main Modal Container - Solid White */}
-            <div className="relative w-full max-w-2xl bg-white rounded-3xl shadow-xl overflow-hidden flex flex-col max-h-[90vh] animate-in zoom-in-95 slide-in-from-bottom-5 duration-300">
-
-                {/* Header - Simple Clean */}
-                <div className="relative p-8 pb-4 shrink-0 flex justify-between items-center bg-white border-b border-gray-50">
+            <div className="relative w-full max-w-xl bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[90vh] animate-in zoom-in-95 duration-200">
+                {/* Header */}
+                <div className="px-6 py-4 shrink-0 flex justify-between items-center border-b border-slate-100">
                     <div>
-                        <h2 className="text-2xl font-black text-navy uppercase tracking-tight">
-                            Novo Agendamento
-                            <span className="text-primary">.</span>
-                        </h2>
-                        <p className="text-gray-400 text-xs font-bold uppercase tracking-widest mt-1">Defina uma experiência incrível</p>
+                        <h2 className="text-base font-bold text-navy">Novo agendamento</h2>
+                        <p className="text-[12px] text-slate-400">Vincule um cliente e defina o horário</p>
                     </div>
-                    <button onClick={onClose} className="size-10 rounded-full bg-gray-50 hover:bg-gray-100 flex items-center justify-center text-gray-400 hover:text-navy transition-all">
-                        <span className="material-symbols-outlined">close</span>
+                    <button
+                        onClick={onClose}
+                        className="size-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-400 hover:text-navy transition-colors"
+                    >
+                        <span className="material-symbols-outlined text-[18px]">close</span>
                     </button>
                 </div>
 
-                {/* Content Scrollable Area */}
-                <div className="relative p-8 pt-6 overflow-y-auto custom-scrollbar space-y-8 bg-white">
-
-                    {/* Section 1: Client Selection Mode */}
-                    <div className="space-y-4">
-                        <div className="flex items-center justify-between mb-2">
-                            <label className="text-[10px] font-black text-gray-400 uppercase tracking-[0.2em] ml-1">Quem é o Cliente?</label>
-                            <div className="flex bg-gray-100 p-1 rounded-xl">
+                {/* Body */}
+                <div className="p-6 overflow-y-auto space-y-5 bg-white">
+                    {/* Client Selection */}
+                    <div className="space-y-2.5">
+                        <div className="flex items-center justify-between">
+                            <label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                                Cliente
+                            </label>
+                            <div className="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200/60">
                                 <button
+                                    type="button"
                                     onClick={() => setEntryMode('search')}
-                                    className={`px-4 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${entryMode === 'search' ? 'bg-white text-navy shadow-sm' : 'text-gray-400 hover:text-gray-600'}`}
+                                    className={`px-3 py-1 rounded-md text-[11.5px] font-medium transition-all ${
+                                        entryMode === 'search'
+                                            ? 'bg-white text-navy shadow-sm font-semibold'
+                                            : 'text-slate-500 hover:text-navy'
+                                    }`}
                                 >
-                                    Buscar
+                                    Buscar CRM
                                 </button>
                                 <button
+                                    type="button"
                                     onClick={() => setEntryMode('quick')}
-                                    className={`px-4 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${entryMode === 'quick' ? 'bg-white text-navy shadow-sm' : 'text-gray-400 hover:text-gray-600'}`}
+                                    className={`px-3 py-1 rounded-md text-[11.5px] font-medium transition-all ${
+                                        entryMode === 'quick'
+                                            ? 'bg-white text-navy shadow-sm font-semibold'
+                                            : 'text-slate-500 hover:text-navy'
+                                    }`}
                                 >
                                     Manual
                                 </button>
@@ -113,116 +150,154 @@ export default function NewAppointmentModal({ isOpen, onClose, initialDate, init
                         </div>
 
                         {entryMode === 'search' ? (
-                            <div className="flex gap-3">
-                                <div className="relative flex-1 group">
+                            <div className="space-y-2">
+                                <div className="relative">
+                                    <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-[16px]">
+                                        search
+                                    </span>
+                                    <input
+                                        type="text"
+                                        value={crmSearch}
+                                        onChange={e => setCrmSearch(e.target.value)}
+                                        placeholder="Filtrar cliente por nome, telefone ou CPF..."
+                                        className="w-full h-9 pl-9 pr-3 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white focus:border-slate-400 text-[13px] text-navy placeholder:text-slate-400 outline-none"
+                                    />
+                                </div>
+                                <div className="relative">
                                     <select
                                         value={clientId}
                                         onChange={e => setClientId(e.target.value)}
-                                        className="block w-full bg-gray-50 hover:bg-gray-100 border border-transparent hover:border-gray-200 rounded-xl text-navy text-sm font-bold p-4 pr-10 appearance-none cursor-pointer transition-all outline-none focus:bg-white focus:border-primary focus:ring-4 focus:ring-primary/10"
+                                        className="w-full h-9 pl-3 pr-8 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white focus:border-slate-400 text-[13px] font-medium text-navy appearance-none cursor-pointer outline-none"
                                     >
-                                        <option value="" className="text-gray-400">Selecione o Cliente...</option>
-                                        {clients.map(client => (
-                                            <option key={client.id} value={client.id} className="text-navy">{client.name}</option>
+                                        <option value="">
+                                            {filteredCrmClients.length > 0
+                                                ? `Selecione o cliente (${filteredCrmClients.length})...`
+                                                : 'Nenhum cliente encontrado'}
+                                        </option>
+                                        {filteredCrmClients.map(client => (
+                                            <option key={client.id} value={client.id}>
+                                                {client.name} {client.phone ? `· ${client.phone}` : ''}
+                                            </option>
                                         ))}
                                     </select>
-                                    <div className="absolute inset-y-0 right-4 flex items-center pointer-events-none text-gray-400 group-hover:text-primary transition-colors">
-                                        <span className="material-symbols-outlined">expand_more</span>
-                                    </div>
+                                    <span className="material-symbols-outlined absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-[17px] pointer-events-none">
+                                        expand_more
+                                    </span>
                                 </div>
                             </div>
                         ) : (
-                            <div className="flex flex-col gap-3 animate-in fade-in slide-in-from-top-2">
-                                <div className="relative group">
-                                    <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-gray-300 group-focus-within:text-primary transition-colors">
-                                        <span className="material-symbols-outlined">person</span>
-                                    </div>
+                            <div className="space-y-1.5">
+                                <div className="relative">
+                                    <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-[17px]">
+                                        person
+                                    </span>
                                     <input
-                                        className="w-full bg-gray-50 hover:bg-gray-100 border border-transparent hover:border-gray-200 rounded-xl p-4 pl-12 text-navy text-sm font-bold placeholder:text-gray-400 focus:bg-white focus:border-primary focus:ring-4 focus:ring-primary/10 outline-none transition-all"
+                                        className="w-full h-9 pl-9 pr-3 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white focus:border-slate-400 text-[13px] text-navy placeholder:text-slate-400 outline-none"
                                         placeholder="Nome completo do cliente..."
                                         value={clientName}
                                         onChange={e => setClientName(e.target.value)}
                                         autoFocus
                                     />
                                 </div>
-                                <p className="text-[10px] text-gray-400 font-bold uppercase tracking-widest bg-gray-50 p-3 rounded-lg border border-dashed border-gray-200 text-center">
-                                    ✨ Agendamento rápido: Não cria registro no CRM
+                                <p className="text-[11px] text-slate-400">
+                                    Agendamento rápido sem criar cadastro no CRM.
                                 </p>
                             </div>
                         )}
                     </div>
 
-                    {/* Section 2: Type Grid */}
-                    <div className="space-y-3">
-                        <label className="text-xs font-bold text-gray-400 uppercase tracking-wider ml-1">Tipo de Experiência</label>
-                        <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-                            {APPOINTMENT_TYPES.map(t => (
-                                <button
-                                    key={t.type}
-                                    onClick={() => setType(t.type)}
-                                    className={`relative group flex flex-col p-4 rounded-xl border transition-all duration-200 text-left ${type === t.type
-                                        ? 'bg-primary text-white border-primary shadow-md'
-                                        : 'bg-white border-gray-100 text-gray-400 hover:border-primary/50 hover:text-navy hover:shadow-sm'
+                    {/* Type Grid */}
+                    <div className="space-y-2">
+                        <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                            Tipo de atendimento
+                        </label>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                            {APPOINTMENT_TYPES.map(t => {
+                                const isSelected = type === t.type;
+                                return (
+                                    <button
+                                        key={t.type}
+                                        type="button"
+                                        onClick={() => setType(t.type)}
+                                        className={`flex flex-col p-3 rounded-lg border text-left transition-colors ${
+                                            isSelected
+                                                ? 'bg-navy text-white border-navy'
+                                                : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300 hover:text-navy'
                                         }`}
-                                >
-                                    <span className={`material-symbols-outlined text-2xl mb-2 transition-colors ${type === t.type ? 'text-white' : 'text-gray-400 group-hover:text-primary'}`}>
-                                        {t.icon}
-                                    </span>
-                                    <span className="text-sm font-bold">
-                                        {t.label}
-                                    </span>
-                                    <span className={`text-[10px] mt-1 ${type === t.type ? 'text-white/80' : 'text-gray-400'}`}>
-                                        {t.desc}
-                                    </span>
-                                </button>
-                            ))}
+                                    >
+                                        <span
+                                            className={`material-symbols-outlined text-[18px] mb-1.5 ${
+                                                isSelected ? 'text-primary' : 'text-slate-400'
+                                            }`}
+                                        >
+                                            {t.icon}
+                                        </span>
+                                        <span className="text-[12.5px] font-semibold leading-tight">{t.label}</span>
+                                        <span className={`text-[10.5px] mt-0.5 ${isSelected ? 'text-slate-300' : 'text-slate-400'}`}>
+                                            {t.desc}
+                                        </span>
+                                    </button>
+                                );
+                            })}
                         </div>
                     </div>
 
-                    {/* Section 3: Time & Date */}
-                    <div className="grid grid-cols-2 gap-6">
-                        <div className="space-y-2">
-                            <label className="text-xs font-bold text-gray-400 uppercase tracking-wider ml-1">Quando?</label>
+                    {/* Date & Time */}
+                    <div className="grid grid-cols-2 gap-3.5">
+                        <div>
+                            <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                Data *
+                            </label>
                             <input
                                 type="date"
                                 value={date}
                                 onChange={e => setDate(e.target.value)}
-                                className="block w-full bg-gray-50 hover:bg-white border border-transparent hover:border-gray-200 focus:bg-white focus:border-primary rounded-xl text-navy p-3 outline-none transition-all"
+                                className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white focus:border-slate-400 text-[13px] text-navy outline-none tabular-nums"
                             />
                         </div>
-                        <div className="space-y-2">
-                            <label className="text-xs font-bold text-gray-400 uppercase tracking-wider ml-1">Que horas?</label>
+                        <div>
+                            <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                Horário *
+                            </label>
                             <input
                                 type="time"
                                 value={time}
                                 onChange={e => setTime(e.target.value)}
-                                className="block w-full bg-gray-50 hover:bg-white border border-transparent hover:border-gray-200 focus:bg-white focus:border-primary rounded-xl text-navy p-3 outline-none transition-all"
+                                className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white focus:border-slate-400 text-[13px] text-navy outline-none tabular-nums"
                             />
                         </div>
                     </div>
 
-                    {/* Section 4: Notes */}
-                    <div className="space-y-2">
-                        <label className="text-xs font-bold text-gray-400 uppercase tracking-wider ml-1">Detalhes Adicionais</label>
+                    {/* Notes */}
+                    <div>
+                        <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                            Observações
+                        </label>
                         <textarea
                             value={notes}
                             onChange={e => setNotes(e.target.value)}
-                            className="block w-full bg-gray-50 hover:bg-white border border-transparent hover:border-gray-200 focus:bg-white focus:border-primary rounded-xl text-navy p-3 min-h-[100px] outline-none transition-all resize-none placeholder:text-gray-400"
+                            className="w-full p-3 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white focus:border-slate-400 text-[13px] text-navy min-h-[80px] outline-none resize-none placeholder:text-slate-400"
                             placeholder="Alguma observação especial para este agendamento?"
                         />
                     </div>
                 </div>
 
-                {/* Footer Action */}
-                <div className="relative p-6 border-t border-gray-100 bg-white flex justify-end gap-3 shrink-0">
-                    <button onClick={onClose} className="px-6 py-3 rounded-lg text-gray-500 font-bold hover:bg-gray-50 hover:text-navy transition-all">
+                {/* Footer */}
+                <div className="px-6 py-3.5 border-t border-slate-100 bg-slate-50/60 flex justify-end gap-2 shrink-0">
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        className="h-9 px-4 rounded-lg border border-slate-200 bg-white text-[12.5px] font-medium text-slate-600 hover:bg-slate-50 transition-colors"
+                    >
                         Cancelar
                     </button>
                     <button
+                        type="button"
                         onClick={handleSave}
-                        disabled={(entryMode === 'search' ? !clientId : !clientName) || !date || !time}
-                        className="px-8 py-3 bg-primary text-white font-bold rounded-lg shadow-sm hover:bg-primary/90 hover:shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                        disabled={isDisabled}
+                        className="h-9 px-4 bg-navy text-white text-[12.5px] font-semibold rounded-lg hover:bg-slate-800 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                     >
-                        Confirmar
+                        Confirmar agendamento
                     </button>
                 </div>
             </div>

@@ -1,8 +1,19 @@
 import React from 'react';
 import { useApp } from '../contexts/AppContext';
+import { useToast } from '../contexts/ToastContext';
 
 export default function Atelier() {
   const { items, updateItemStatus } = useApp();
+  const { showToast } = useToast();
+
+  const handleStatusUpdate = async (itemId: string, status: 'Disponível' | 'Na Lavanderia', loc: string) => {
+    try {
+      await updateItemStatus(itemId, status, loc);
+      showToast('success', status === 'Disponível' ? 'Item liberado para o estoque.' : 'Item enviado para a lavanderia.');
+    } catch {
+      showToast('error', 'Erro ao atualizar status do item.');
+    }
+  };
 
   // Filter items needing attention
   const atelierItems = items.filter(i => ['No Atelier', 'Na Lavanderia', 'Quarentena'].includes(i.status));
@@ -77,14 +88,14 @@ export default function Atelier() {
             </div>
             <div className="flex flex-row md:flex-col justify-between items-center md:items-end gap-2 p-4 md:pl-0 border-t md:border-t-0 md:border-l border-gray-100 min-w-[160px] bg-gray-50/50">
               <button
-                onClick={() => updateItemStatus(item.id, 'Disponível')}
+                onClick={() => handleStatusUpdate(item.id, 'Disponível', 'Estoque')}
                 className="w-full md:w-full py-2.5 px-4 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm font-bold shadow-lg shadow-green-500/20 flex items-center justify-center gap-2 transition-all"
               >
                 <span className="material-symbols-outlined text-[20px]">check</span> Pronto
               </button>
               {item.status !== 'Na Lavanderia' && (
                 <button
-                  onClick={() => updateItemStatus(item.id, 'Na Lavanderia')}
+                  onClick={() => handleStatusUpdate(item.id, 'Na Lavanderia', 'Lavanderia')}
                   className="w-full md:w-auto text-cyan-600 hover:text-cyan-700 text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1 py-2 px-3 rounded hover:bg-cyan-50 transition-colors"
                 >
                   <span className="material-symbols-outlined text-[18px]">local_laundry_service</span> Lavanderia

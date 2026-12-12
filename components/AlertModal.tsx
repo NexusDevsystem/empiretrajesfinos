@@ -9,6 +9,8 @@ interface AlertModalProps {
     message: string;
     type?: AlertType;
     buttonText?: string;
+    actionText?: string;
+    onAction?: () => void;
 }
 
 export default function AlertModal({
@@ -17,64 +19,76 @@ export default function AlertModal({
     title,
     message,
     type = 'info',
-    buttonText = 'Entendi'
+    buttonText = 'Entendi',
+    actionText,
+    onAction
 }: AlertModalProps) {
     if (!isOpen) return null;
 
     const styles = {
         success: {
-            bg: 'bg-emerald-50',
-            iconBg: 'bg-emerald-100',
-            iconColor: 'text-emerald-600',
+            iconBg: 'bg-emerald-50 text-emerald-600 border-emerald-200/70',
             icon: 'check_circle',
-            button: 'bg-emerald-500 hover:bg-emerald-600 shadow-emerald-500/20'
+            button: 'bg-emerald-600 hover:bg-emerald-700'
         },
         error: {
-            bg: 'bg-red-50',
-            iconBg: 'bg-red-100',
-            iconColor: 'text-red-600',
+            iconBg: 'bg-red-50 text-red-600 border-red-200/70',
             icon: 'error',
-            button: 'bg-red-500 hover:bg-red-600 shadow-red-500/20'
+            button: 'bg-red-600 hover:bg-red-700'
         },
         warning: {
-            bg: 'bg-amber-50',
-            iconBg: 'bg-amber-100',
-            iconColor: 'text-amber-600',
+            iconBg: 'bg-amber-50 text-amber-600 border-amber-200/70',
             icon: 'lock',
-            button: 'bg-amber-500 hover:bg-amber-600 shadow-amber-500/20'
+            button: 'bg-navy hover:bg-slate-800'
         },
         info: {
-            bg: 'bg-blue-50',
-            iconBg: 'bg-blue-100',
-            iconColor: 'text-blue-600',
+            iconBg: 'bg-slate-100 text-navy border-slate-200',
             icon: 'info',
-            button: 'bg-primary hover:bg-blue-700 shadow-blue-500/20'
+            button: 'bg-navy hover:bg-slate-800'
         }
     };
 
     const currentStyle = styles[type];
 
     return (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-navy/40 backdrop-blur-sm p-4 animate-in fade-in duration-200">
-            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden animate-in zoom-in-95 duration-200">
-                {/* Visual Header */}
-                <div className={`h-28 flex items-center justify-center ${currentStyle.bg}`}>
-                    <div className={`size-16 rounded-full flex items-center justify-center ${currentStyle.iconBg} ${currentStyle.iconColor} shadow-inner animate-bounce`}>
-                        <span className="material-symbols-outlined text-3xl">
-                            {currentStyle.icon}
-                        </span>
-                    </div>
+        <div
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/40 backdrop-blur-[2px] p-4 animate-in fade-in duration-200"
+            onClick={onClose}
+        >
+            <div
+                className="bg-white rounded-xl border border-slate-200 shadow-2xl w-full max-w-sm overflow-hidden animate-in zoom-in-95 duration-200 p-6 text-center"
+                onClick={e => e.stopPropagation()}
+            >
+                <div className={`size-11 rounded-xl border flex items-center justify-center mx-auto mb-4 ${currentStyle.iconBg}`}>
+                    <span className="material-symbols-outlined text-[22px]">
+                        {currentStyle.icon}
+                    </span>
                 </div>
 
-                <div className="p-6 text-center">
-                    <h3 className="text-xl font-black text-navy mb-2">{title}</h3>
-                    <p className="text-sm text-gray-500 leading-relaxed mb-6 font-medium">
-                        {message}
-                    </p>
+                <h3 className="text-base font-bold text-navy mb-1.5">{title}</h3>
+                <p className="text-[13px] text-slate-500 leading-relaxed mb-5">
+                    {message}
+                </p>
 
+                <div className="flex flex-col gap-2">
+                    {actionText && onAction && (
+                        <button
+                            onClick={() => {
+                                onClose();
+                                onAction();
+                            }}
+                            className={`w-full h-9 rounded-lg text-[12.5px] font-semibold text-white transition-colors ${currentStyle.button}`}
+                        >
+                            {actionText}
+                        </button>
+                    )}
                     <button
                         onClick={onClose}
-                        className={`w-full h-11 rounded-xl text-sm font-bold text-white shadow-lg transition-all hover:scale-[1.02] active:scale-[0.98] ${currentStyle.button}`}
+                        className={`w-full h-9 rounded-lg text-[12.5px] font-semibold transition-colors ${
+                            actionText && onAction
+                                ? 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                                : `text-white ${currentStyle.button}`
+                        }`}
                     >
                         {buttonText}
                     </button>

@@ -4,6 +4,7 @@ import { useApp } from '../contexts/AppContext';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
 import { numberToExtenso } from '../utils/formatters';
+import { parseCalendarDate } from '../utils/dateUtils';
 
 interface PrintableReceiptProps {
     receipt: Receipt;
@@ -47,7 +48,7 @@ export default function PrintableReceipt({ receipt, onClose }: PrintableReceiptP
             // Render maintaining aspect ratio
             pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, imgHeight, undefined, 'FAST');
 
-            pdf.save(`Recibo_${receipt.number}.pdf`);
+            pdf.save(`Recibo_${receipt.number ?? receipt.id ?? 'Empire'}.pdf`);
         } catch (error) {
             console.error('Error generating PDF:', error);
             alert('Erro ao gerar PDF');
@@ -96,14 +97,14 @@ export default function PrintableReceipt({ receipt, onClose }: PrintableReceiptP
                             <div className="text-xs text-gray-500 mt-2">
                                 {storeSettings?.store_address && <p>{storeSettings.store_address}</p>}
                                 {storeSettings?.store_phone && <p>Tel: {storeSettings.store_phone}</p>}
-                                <p>CNPJ: {storeSettings?.store_cnpj || '99.999.999/9999-99'}</p>
+                                <p>CNPJ: {storeSettings?.store_cnpj || '52.377.689/0001-71'}</p>
                             </div>
                         </div>
                         <div className="text-right w-1/2">
                             <h2 className="text-3xl font-bold text-navy tracking-tight mb-2 uppercase">Recibo de Pagamento</h2>
                             <div className="bg-navy/5 p-2 rounded inline-block min-w-[150px] text-center mt-2 border border-navy/10">
                                 <p className="text-xs font-bold text-gray-500 uppercase">Número</p>
-                                <p className="text-xl font-mono font-bold text-navy">#{receipt.number.toString().padStart(6, '0')}</p>
+                                <p className="text-xl font-mono font-bold text-navy">#{(receipt.number ?? 0).toString().padStart(6, '0')}</p>
                             </div>
                         </div>
                     </div>
@@ -143,9 +144,10 @@ export default function PrintableReceipt({ receipt, onClose }: PrintableReceiptP
                     <div className="mb-8 border-t border-b border-gray-100 py-4">
                         <p className="text-sm font-bold text-gray-500 uppercase tracking-widest mb-3">Pagamento realizado via</p>
                         <div className="flex gap-6 flex-wrap">
-                            {['Dinheiro', 'Pix', 'Crédito', 'Débito', 'Transferência'].map((method) => {
-                                const isSelected = receipt.paymentMethod.toLowerCase() === method.toLowerCase() ||
-                                    (method === 'Transferência' && receipt.paymentMethod.toLowerCase().includes('transferencia'));
+                            {['Dinheiro', 'Pix', 'Crédito', 'Débito', 'Link', 'Transferência'].map((method) => {
+                                const pm = (receipt.paymentMethod || '').toLowerCase();
+                                const isSelected = pm === method.toLowerCase() ||
+                                    (method === 'Transferência' && pm.includes('transferencia'));
                                 return (
                                     <div key={method} className="flex items-center gap-2">
                                         <div className={`size-5 border-2 rounded flex items-center justify-center ${isSelected ? 'border-navy bg-navy' : 'border-gray-300'}`}>
@@ -169,14 +171,14 @@ export default function PrintableReceipt({ receipt, onClose }: PrintableReceiptP
                     {/* Date and Signatures */}
                     <div className="mb-8">
                         <p className="text-right text-lg text-gray-700 mb-16">
-                            {storeSettings?.store_address ? storeSettings.store_address.split(',')[0] : 'Belém'}, {new Date(receipt.date).toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' })}.
+                            {storeSettings?.store_address ? storeSettings.store_address.split(',')[0] : 'Belém'}, {(parseCalendarDate(receipt.date) || new Date()).toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' })}.
                         </p>
 
                         <div className="grid grid-cols-2 gap-20">
                             <div className="text-center">
                                 <div className="border-b border-navy mb-3"></div>
                                 <p className="font-bold text-sm text-navy uppercase tracking-wider">{storeSettings?.store_name || 'Empire Trajes Finos'}</p>
-                                <p className="text-[10px] text-gray-500 uppercase tracking-widest mt-1">Beneficiário (CNPJ: {storeSettings?.store_cnpj || '00.000.000/0001-00'})</p>
+                                <p className="text-[10px] text-gray-500 uppercase tracking-widest mt-1">Beneficiário (CNPJ: {storeSettings?.store_cnpj || '52.377.689/0001-71'})</p>
                             </div>
                             <div className="text-center opacity-70">
                                 <div className="border-b border-gray-400 mb-3"></div>

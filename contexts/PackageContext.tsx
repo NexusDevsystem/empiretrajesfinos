@@ -1,10 +1,14 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import axios from 'axios';
+import api from '../services/api';
 import { useToast } from './ToastContext';
+import { useApp } from './AppContext';
 
-interface PackageItemConfig {
+export interface PackageItemConfig {
     category: string;
     quantity: number;
+    unitPrice?: number;
+    itemName?: string;
+    itemId?: string;
 }
 
 export interface Package {
@@ -29,22 +33,22 @@ const PackageContext = createContext<PackageContextData>({} as PackageContextDat
 
 export function PackageProvider({ children }: { children: ReactNode }) {
     const [packages, setPackages] = useState<Package[]>([]);
-    const [loading, setLoading] = useState(true);
+    const [loading, setLoading] = useState(false);
     const { showToast } = useToast();
-
-    // Base URL configuration - adjusting to use the same logic as other services
-    // Assuming Vite proxy or direct URL. Let's use relative path /api assuming proxy/cors is set up
-    // matching the server.ts allowed origins.
-    const API_URL = 'http://localhost:5000/api/packages'; // Local dev fallback
+    const { user, profile } = useApp();
 
     const fetchPackages = async () => {
+        if (!user || (profile?.role || user.role) === 'pending') {
+            setPackages([]);
+            setLoading(false);
+            return;
+        }
         try {
             setLoading(true);
-            const response = await axios.get(API_URL);
+            const response = await api.get('/packages');
             setPackages(response.data);
         } catch (error) {
             console.error('Error fetching packages:', error);
-            // showToast('error', 'Erro ao carregar pacotes'); // Optional: prevent spam on load
         } finally {
             setLoading(false);
         }
@@ -52,11 +56,11 @@ export function PackageProvider({ children }: { children: ReactNode }) {
 
     useEffect(() => {
         fetchPackages();
-    }, []);
+    }, [user?.id, profile?.role]);
 
     const addPackage = async (pkg: Omit<Package, '_id' | 'active'>) => {
         try {
-            const response = await axios.post(API_URL, pkg);
+            const response = await api.post('/packages', pkg);
             setPackages(prev => [...prev, response.data]);
             showToast('success', 'Pacote criado com sucesso!');
         } catch (error) {
@@ -68,8 +72,8 @@ export function PackageProvider({ children }: { children: ReactNode }) {
 
     const updatePackage = async (id: string, pkg: Partial<Package>) => {
         try {
-            const response = await axios.put(`${API_URL}/${id}`, pkg);
-            setPackages(prev => prev.map(p => p._id === id ? response.data : p));
+            const response = await api.put(`/packages/${id}`, pkg);
+            setPackages(prev => prev.map(p => (p._id === id ? response.data : p)));
             showToast('success', 'Pacote atualizado!');
         } catch (error) {
             console.error('Error updating package:', error);
@@ -80,7 +84,7 @@ export function PackageProvider({ children }: { children: ReactNode }) {
 
     const deletePackage = async (id: string) => {
         try {
-            await axios.delete(`${API_URL}/${id}`);
+            await api.delete(`/packages/${id}`);
             setPackages(prev => prev.filter(p => p._id !== id));
             showToast('success', 'Pacote removido!');
         } catch (error) {
@@ -91,7 +95,16 @@ export function PackageProvider({ children }: { children: ReactNode }) {
     };
 
     return (
-        <PackageContext.Provider value={{ packages, loading, refreshPackages: fetchPackages, addPackage, updatePackage, deletePackage }}>
+        <PackageContext.Provider
+            value={{
+                packages,
+                loading,
+                refreshPackages: fetchPackages,
+                addPackage,
+                updatePackage,
+                deletePackage
+            }}
+        >
             {children}
         </PackageContext.Provider>
     );

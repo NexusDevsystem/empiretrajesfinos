@@ -22,6 +22,12 @@ root.render(
   </React.StrictMode>
 );
 
+// Capture PWA install prompt early before React mounts
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  (window as any).__deferredPwaPrompt = e;
+});
+
 // Register Service Worker for PWA
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {

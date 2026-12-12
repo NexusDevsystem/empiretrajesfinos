@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../contexts/AppContext';
+import { useToast } from '../contexts/ToastContext';
 
 export default function Settings() {
     const { signOut, storeSettings, updateStoreSettings } = useApp();
+    const { showToast } = useToast();
     const [formData, setFormData] = useState<any>(storeSettings || {});
     const [isSaving, setIsSaving] = useState(false);
 
@@ -13,83 +15,99 @@ export default function Settings() {
     }, [storeSettings]);
 
     const handleChange = (field: string, value: string) => {
-        setFormData(prev => ({ ...prev, [field]: value }));
+        setFormData((prev: any) => ({ ...prev, [field]: value }));
     };
 
     const handleSave = async () => {
         setIsSaving(true);
         try {
             await updateStoreSettings(formData);
-            alert('Configurações salvas com sucesso!');
+            showToast('success', 'Configurações salvas com sucesso!');
         } catch (error) {
             console.error('Erro ao salvar:', error);
-            alert('Erro ao salvar. Tente novamente.');
+            showToast('error', 'Erro ao salvar. Tente novamente.');
         } finally {
             setIsSaving(false);
         }
     };
 
     return (
-        <div className="max-w-4xl mx-auto pb-10">
-            <div className="mb-8 flex justify-between items-end">
+        <div className="w-full pb-10 space-y-5 animate-in fade-in duration-500">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                 <div>
-                    <h1 className="text-navy text-3xl font-black leading-tight tracking-tight">Configurações</h1>
-                    <p className="text-gray-500 text-sm">Preferências do sistema e da loja.</p>
+                    <h1 className="text-xl font-bold tracking-tight text-navy">Configurações</h1>
+                    <p className="text-[13px] text-slate-500 mt-0.5">
+                        Dados institucionais da loja e preferências do sistema
+                    </p>
                 </div>
                 <button
                     onClick={handleSave}
                     disabled={isSaving}
-                    className="px-6 py-2.5 bg-navy text-white font-bold rounded-xl shadow-lg shadow-navy/20 hover:scale-105 active:scale-95 transition-all flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="h-9 px-4 bg-navy text-white text-[12.5px] font-semibold rounded-lg hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                    <span className="material-symbols-outlined text-sm">save</span>
-                    {isSaving ? 'Salvando...' : 'Salvar Alterações'}
+                    <span className="material-symbols-outlined text-[16px]">save</span>
+                    {isSaving ? 'Salvando...' : 'Salvar alterações'}
                 </button>
             </div>
 
-            <div className="space-y-6">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                 {/* Store Profile */}
-                <section className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
-                    <h2 className="text-lg font-bold text-navy mb-4 border-b border-gray-100 pb-2">Perfil da Loja</h2>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <section className="lg:col-span-8 bg-white rounded-xl border border-slate-200/80 p-5">
+                    <div className="pb-3 mb-4 border-b border-slate-100">
+                        <h2 className="text-[14px] font-semibold text-navy">Perfil da loja</h2>
+                        <p className="text-[12px] text-slate-400">Informações exibidas em contratos e recibos</p>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
-                            <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Nome da Loja</label>
+                            <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                Nome da loja
+                            </label>
                             <input
-                                className="w-full h-11 px-3 rounded-lg border border-gray-200 bg-gray-50 text-gray-700 font-bold focus:outline-none focus:ring-2 focus:ring-primary/20"
+                                className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white focus:border-slate-400 outline-none text-[13px] font-medium text-navy transition-colors"
                                 value={formData.store_name || ''}
                                 onChange={(e) => handleChange('store_name', e.target.value)}
                             />
                         </div>
                         <div>
-                            <label className="block text-xs font-bold text-gray-500 uppercase mb-1">CNPJ</label>
+                            <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                CNPJ
+                            </label>
                             <input
-                                className="w-full h-11 px-3 rounded-lg border border-gray-200 focus:outline-none focus:ring-2 focus:ring-primary/20"
+                                className="w-full h-9 px-3 rounded-lg border border-slate-200 focus:border-slate-400 outline-none text-[13px] text-navy tabular-nums transition-colors"
                                 value={formData.store_cnpj || ''}
                                 onChange={(e) => handleChange('store_cnpj', e.target.value)}
                                 placeholder="00.000.000/0001-00"
                             />
                         </div>
                         <div className="md:col-span-2">
-                            <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Endereço</label>
+                            <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                Endereço
+                            </label>
                             <input
-                                className="w-full h-11 px-3 rounded-lg border border-gray-200 focus:outline-none focus:ring-2 focus:ring-primary/20"
+                                className="w-full h-9 px-3 rounded-lg border border-slate-200 focus:border-slate-400 outline-none text-[13px] text-navy transition-colors"
                                 value={formData.store_address || ''}
                                 onChange={(e) => handleChange('store_address', e.target.value)}
                                 placeholder="Rua das Flores, 123 - Centro"
                             />
                         </div>
                         <div>
-                            <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Telefone / WhatsApp</label>
+                            <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                Telefone / WhatsApp
+                            </label>
                             <input
-                                className="w-full h-11 px-3 rounded-lg border border-gray-200 focus:outline-none focus:ring-2 focus:ring-primary/20"
+                                className="w-full h-9 px-3 rounded-lg border border-slate-200 focus:border-slate-400 outline-none text-[13px] text-navy tabular-nums transition-colors"
                                 value={formData.store_phone || ''}
                                 onChange={(e) => handleChange('store_phone', e.target.value)}
                                 placeholder="(99) 99999-9999"
                             />
                         </div>
                         <div>
-                            <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Instagram</label>
+                            <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                Instagram
+                            </label>
                             <input
-                                className="w-full h-11 px-3 rounded-lg border border-gray-200 focus:outline-none focus:ring-2 focus:ring-primary/20"
+                                className="w-full h-9 px-3 rounded-lg border border-slate-200 focus:border-slate-400 outline-none text-[13px] text-navy transition-colors"
                                 value={formData.store_instagram || ''}
                                 onChange={(e) => handleChange('store_instagram', e.target.value)}
                                 placeholder="@loja"
@@ -98,32 +116,48 @@ export default function Settings() {
                     </div>
                 </section>
 
-                {/* Notifications */}
-                <section className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
-                    <h2 className="text-lg font-bold text-navy mb-4 border-b border-gray-100 pb-2">Notificações</h2>
-                    <div className="space-y-4">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="font-bold text-navy text-sm">Alertas de Atraso</p>
-                                <p className="text-xs text-gray-500">Receber alerta quando uma devolução estiver atrasada.</p>
-                            </div>
-                            <label className="relative inline-flex items-center cursor-pointer">
-                                <input type="checkbox" className="sr-only peer" defaultChecked />
-                                <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
-                            </label>
+                {/* Right Column: Notifications + Account */}
+                <div className="lg:col-span-4 space-y-5">
+                    <section className="bg-white rounded-xl border border-slate-200/80 p-5">
+                        <div className="pb-3 mb-4 border-b border-slate-100">
+                            <h2 className="text-[14px] font-semibold text-navy">Notificações</h2>
+                            <p className="text-[12px] text-slate-400">Preferências de alertas operacionais</p>
                         </div>
 
-                    </div>
-                </section>
+                        <div className="flex items-center justify-between gap-3">
+                            <div>
+                                <p className="font-medium text-navy text-[13px]">Alertas de atraso</p>
+                                <p className="text-[11.5px] text-slate-400 mt-0.5">
+                                    Avisar quando houver devolução atrasada
+                                </p>
+                            </div>
+                            <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                                <input
+                                    type="checkbox"
+                                    className="sr-only peer"
+                                    checked={formData.delay_alerts !== false}
+                                    onChange={(e) => setFormData((prev: any) => ({ ...prev, delay_alerts: e.target.checked }))}
+                                />
+                                <div className="w-10 h-5 bg-slate-200 rounded-full peer peer-checked:after:translate-x-5 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-navy" />
+                            </label>
+                        </div>
+                    </section>
 
-                {/* System */}
-                <section className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
-                    <h2 className="text-lg font-bold text-navy mb-4 border-b border-gray-100 pb-2">Sistema</h2>
-                    <div className="flex items-center gap-4">
+                    <section className="bg-white rounded-xl border border-slate-200/80 p-5">
+                        <div className="pb-3 mb-4 border-b border-slate-100">
+                            <h2 className="text-[14px] font-semibold text-navy">Sessão e conta</h2>
+                            <p className="text-[12px] text-slate-400">Encerrar acesso neste dispositivo</p>
+                        </div>
 
-                        <button onClick={signOut} className="px-4 py-2 border border-red-200 text-red-600 font-bold rounded-lg text-sm hover:bg-red-50 transition-colors">Sair da Conta</button>
-                    </div>
-                </section>
+                        <button
+                            onClick={signOut}
+                            className="w-full h-9 px-4 border border-red-200 text-red-600 font-semibold rounded-lg text-[12.5px] hover:bg-red-50 transition-colors inline-flex items-center justify-center gap-1.5"
+                        >
+                            <span className="material-symbols-outlined text-[16px]">logout</span>
+                            Sair da conta
+                        </button>
+                    </section>
+                </div>
             </div>
         </div>
     );

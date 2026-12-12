@@ -1,16 +1,21 @@
 import axios from 'axios';
 
-let API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const isTunnelHost =
+    typeof window !== 'undefined' &&
+    window.location.hostname.endsWith('.trycloudflare.com');
 
-// Normalize URL: Ensure it starts with http/https and ends with /api
-if (API_URL && !API_URL.startsWith('http')) {
+let API_URL = isTunnelHost
+    ? '/api'
+    : import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+
+// Normalize URL cleanly: allow relative '/api' paths, prepend https:// only for bare hostnames
+if (API_URL && !API_URL.startsWith('http') && !API_URL.startsWith('/')) {
     API_URL = `https://${API_URL}`;
 }
 if (API_URL && !API_URL.endsWith('/api')) {
     API_URL = `${API_URL.replace(/\/$/, '')}/api`;
 }
 
-// Create axios instance
 const api = axios.create({
     baseURL: API_URL,
     headers: {
@@ -26,6 +31,23 @@ api.interceptors.request.use((config) => {
     }
     return config;
 });
+
+// Clear invalid/expired token automatically if 401 happens on authenticated non-login routes
+api.interceptors.response.use(
+    (response) => response,
+    (error) => {
+        const status = error?.response?.status;
+        const url = error?.config?.url || '';
+        if (status === 401 && !url.includes('/auth/login') && !url.includes('/auth/register')) {
+            const hadToken = Boolean(localStorage.getItem('token'));
+            if (hadToken) {
+                localStorage.removeItem('token');
+                window.dispatchEvent(new CustomEvent('empire:unauthorized'));
+            }
+        }
+        return Promise.reject(error);
+    }
+);
 
 // Auth API
 export const authAPI = {
@@ -199,7 +221,7 @@ export const settingsAPI = {
 export const logsAPI = {
     getAll: async (params: any) => {
         const { data } = await api.get('/logs', { params });
-        return data; // returns { data: [], pagination: {} }
+        return data;
     },
     getUsers: async () => {
         const { data } = await api.get('/logs/users');
@@ -226,7 +248,7 @@ export const receiptsAPI = {
 // External APIs
 export const viaCepAPI = {
     getAddress: async (cep: string) => {
-        const cleanCep = cep.replace(/\D/g, '');
+        const cleanCep = (cep || '').replace(/\D/g, '');
         if (cleanCep.length !== 8) return null;
         try {
             const { data } = await axios.get(`https://viacep.com.br/ws/${cleanCep}/json/`);

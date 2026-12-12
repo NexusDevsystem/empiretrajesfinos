@@ -4,6 +4,7 @@ import { useApp } from '../contexts/AppContext';
 import SignatureModal from './SignatureModal';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
+import { formatDateBR, formatContractCode } from '../utils/dateUtils';
 
 const LEGACY_FIELDS = [
     { k: 'height', l: 'Altura' },
@@ -108,22 +109,31 @@ export default function PrintableContract({ contract, client, items, onClose }: 
             const pageHeight = 297;
 
             const pdf = new jsPDF('p', 'mm', 'a4');
+            const imgWidth = pageWidth;
+            const imgHeight = (canvas.height * imgWidth) / canvas.width;
 
-            // Redimensionamento inteligente para encaixar na folha sem distorcer (espremer)
-            const widthRatio = pageWidth / canvas.width;
-            const heightRatio = pageHeight / canvas.height;
-            const ratio = Math.min(widthRatio, heightRatio); // Respeita o limite do menor eixo
+            if (imgHeight <= pageHeight * 1.05) {
+                // Cabe em uma página A4 com ajuste limpo
+                const ratio = Math.min(pageWidth / canvas.width, pageHeight / canvas.height);
+                const w = canvas.width * ratio;
+                const h = canvas.height * ratio;
+                pdf.addImage(imgData, 'PNG', (pageWidth - w) / 2, 0, w, h, undefined, 'FAST');
+            } else {
+                // Paginação multi-folha para contratos longos
+                let heightLeft = imgHeight;
+                let position = 0;
+                pdf.addImage(imgData, 'PNG', 0, position, imgWidth, imgHeight, undefined, 'FAST');
+                heightLeft -= pageHeight;
 
-            const imgWidth = canvas.width * ratio;
-            const imgHeight = canvas.height * ratio;
+                while (heightLeft > 1) {
+                    position = heightLeft - imgHeight;
+                    pdf.addPage();
+                    pdf.addImage(imgData, 'PNG', 0, position, imgWidth, imgHeight, undefined, 'FAST');
+                    heightLeft -= pageHeight;
+                }
+            }
 
-            // Centraliza o conteúdo na folha final
-            const x = (pageWidth - imgWidth) / 2;
-            const y = (pageHeight - imgHeight) / 2;
-
-            pdf.addImage(imgData, 'PNG', x, y, imgWidth, imgHeight, undefined, 'FAST');
-
-            pdf.save(`Contrato_${contract.id.split('-').pop()?.toUpperCase() || 'Empire'}.pdf`);
+            pdf.save(`Contrato_${formatContractCode(contract)}.pdf`);
         } catch (error) {
             console.error('Erro ao gerar PDF:', error);
             alert('Erro ao gerar o PDF. Tente novamente.');
@@ -164,6 +174,14 @@ export default function PrintableContract({ contract, client, items, onClose }: 
                     Fechar
                 </button>
                 <button
+                    onClick={() => window.print()}
+                    disabled={isGenerating}
+                    className="px-4 h-10 bg-white text-navy font-bold rounded-xl border border-slate-200 shadow-sm hover:bg-slate-50 active:scale-95 disabled:opacity-50 transition-all flex items-center gap-2 text-sm"
+                >
+                    <span className="material-symbols-outlined text-lg">print</span>
+                    Imprimir
+                </button>
+                <button
                     onClick={handleDownloadPDF}
                     disabled={isGenerating}
                     className="px-4 h-10 bg-navy text-white font-bold rounded-xl shadow-lg shadow-navy/20 hover:scale-105 active:scale-95 disabled:opacity-50 transition-all flex items-center gap-2 text-sm"
@@ -194,7 +212,7 @@ export default function PrintableContract({ contract, client, items, onClose }: 
                     <div className="text-right font-sans">
                         <p className="text-[12px] font-black uppercase tracking-widest text-navy">{storeSettings?.store_name || 'Empire Trajes Finos'}</p>
                         <p className="text-[10px] text-black font-bold mt-1 tracking-wider uppercase">
-                            {storeSettings?.store_cnpj || 'CNPJ: 52.377.689/0001-71'} <br />
+                            CNPJ: {storeSettings?.store_cnpj || '52.377.689/0001-71'} <br />
                             {storeSettings?.store_phone || '(91) 98428-7746'} | {storeSettings?.store_instagram || '@empiretrajesfinos'}
                         </p>
                     </div>
@@ -203,7 +221,7 @@ export default function PrintableContract({ contract, client, items, onClose }: 
                 {/* Document Title & Date */}
                 <div className="flex justify-between items-center mb-3 pb-1 border-b-2 border-navy">
                     <h2 className="text-xl font-serif italic text-navy">
-                        Contrato de {contract.contractType || 'Locação'} #{contract.number || contract.id.split('-').pop()?.toUpperCase()}
+                        Contrato de {contract.contractType || 'Locação'} #{formatContractCode(contract)}
                         {contract.packageName && <span className="block text-xs font-sans not-italic font-black text-navy/40 uppercase tracking-widest mt-1">Pacote: {contract.packageName}</span>}
                     </h2>
                     <div className="text-right">
@@ -211,7 +229,7 @@ export default function PrintableContract({ contract, client, items, onClose }: 
                         {contract.eventDate && (
                             <p className="text-[11px] font-sans font-black uppercase tracking-[0.1em] text-navy mt-1 bg-gray-50 px-2 py-0.5 rounded border border-gray-100 italic">
                                 {contract.contractType === 'Venda' ? 'Data da Entrega: ' : 'Data do Evento: '}
-                                {new Date(contract.eventDate).toLocaleDateString('pt-BR')}
+                                {formatDateBR(contract.eventDate)}
                             </p>
                         )}
                     </div>
@@ -273,7 +291,7 @@ export default function PrintableContract({ contract, client, items, onClose }: 
                                 </div>
                                 <div className="col-span-1">
                                     <span className="text-[8px] font-black text-black uppercase block">Data Nasc.</span>
-                                    <p className="font-bold border-b border-gray-50">{contract.debutanteDetails?.birthDate ? new Date(contract.debutanteDetails.birthDate).toLocaleDateString('pt-BR') : '__/__/____'}</p>
+                                    <p className="font-bold border-b border-gray-50">{formatDateBR(contract.debutanteDetails?.birthDate, '__/__/____')}</p>
                                 </div>
                                 <div className="col-span-1">
                                     <span className="text-[8px] font-black text-black uppercase block">Tema</span>
@@ -353,7 +371,7 @@ export default function PrintableContract({ contract, client, items, onClose }: 
                                 </div>
                                 <div className="col-span-1 md:col-span-2">
                                     <span className="text-[8px] font-black text-black uppercase block">Data Nasc.</span>
-                                    <p className="font-bold border-b border-gray-50 h-4">{client.birthDate ? new Date(client.birthDate).toLocaleDateString('pt-BR') : '__/__/____'}</p>
+                                    <p className="font-bold border-b border-gray-50 h-4">{formatDateBR(client.birthDate, '__/__/____')}</p>
                                 </div>
                                 <div className="col-span-1 md:col-span-2">
                                     <span className="text-[8px] font-black text-black uppercase block">Fone</span>
@@ -395,11 +413,11 @@ export default function PrintableContract({ contract, client, items, onClose }: 
                                     <>
                                         <div className="col-span-1 md:col-span-2">
                                             <span className="text-[8px] font-black text-black uppercase block">Retirada</span>
-                                            <p className="font-bold border-b border-gray-50 h-4">{new Date(contract.startDate).toLocaleDateString('pt-BR')} às {contract.startTime || '09:00'}</p>
+                                            <p className="font-bold border-b border-gray-50 h-4">{formatDateBR(contract.startDate, '__/__/____')} às {contract.startTime || '09:00'}</p>
                                         </div>
                                         <div className="col-span-1 md:col-span-2">
                                             <span className="text-[8px] font-black text-black uppercase block">Devolução</span>
-                                            <p className="font-bold border-b border-gray-50 h-4">{new Date(contract.endDate).toLocaleDateString('pt-BR')} às {contract.endTime || '18:00'}</p>
+                                            <p className="font-bold border-b border-gray-50 h-4">{formatDateBR(contract.endDate, '__/__/____')} às {contract.endTime || '18:00'}</p>
                                         </div>
                                     </>
                                 )}
@@ -487,18 +505,41 @@ export default function PrintableContract({ contract, client, items, onClose }: 
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-100 italic">
-                            {items.map((item, i) => (
-                                <tr key={i}>
-                                    <td className="py-1 font-bold text-navy uppercase">{item.name}</td>
-                                    <td className="py-1 text-center text-[10px] font-black uppercase text-gray-400">{item.type}</td>
-                                    <td className="py-1 font-bold text-navy text-center text-sm">{item.size}</td>
+                            {contract.packageName && (
+                                <tr className="bg-gray-50/70">
+                                    <td className="py-1 font-bold text-navy uppercase">Pacote: {contract.packageName}</td>
+                                    <td className="py-1 text-center text-[10px] font-black uppercase text-gray-500">Pacote</td>
+                                    <td className="py-1 text-center text-xs text-gray-500">-</td>
                                     <td className="py-1 text-right font-black">
                                         {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(
-                                            (contract.saleItems?.includes(item.id) ? (item.salePrice || item.price) : item.price) || 0
+                                            contract.packageDetails?.original_price ?? contract.totalValue ?? 0
                                         )}
                                     </td>
                                 </tr>
-                            ))}
+                            )}
+                            {items.map((item, i) => {
+                                const isPackageSlot = Boolean(
+                                    contract.packageName &&
+                                    contract.packageDetails?.slots &&
+                                    Object.values(contract.packageDetails.slots).includes(item.id)
+                                );
+                                return (
+                                    <tr key={i}>
+                                        <td className="py-1 font-bold text-navy uppercase">{item.name}</td>
+                                        <td className="py-1 text-center text-[10px] font-black uppercase text-gray-400">
+                                            {contract.saleItems?.includes(item.id) ? `${item.type} (Venda)` : item.type}
+                                        </td>
+                                        <td className="py-1 font-bold text-navy text-center text-sm">{item.size}</td>
+                                        <td className="py-1 text-right font-black">
+                                            {isPackageSlot
+                                                ? 'Incluso no pacote'
+                                                : new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(
+                                                      (contract.saleItems?.includes(item.id) ? (item.salePrice || item.price) : item.price) || 0
+                                                  )}
+                                        </td>
+                                    </tr>
+                                );
+                            })}
                         </tbody>
                         <tfoot className="border-t-2 border-navy">
                             <tr>

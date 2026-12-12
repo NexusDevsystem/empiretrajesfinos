@@ -1,13 +1,17 @@
-
 import React, { useState, useEffect, useMemo } from 'react';
-import { useApp } from '../contexts/AppContext';
 import { Receipt } from '../types';
 import { receiptsAPI } from '../services/api';
+import { useApp } from '../contexts/AppContext';
+import { useToast } from '../contexts/ToastContext';
+import { usePrivacy } from '../contexts/PrivacyContext';
 import PrintableReceipt from './PrintableReceipt';
 import ConfirmationModal from './ConfirmationModal';
+import { formatDateBR, getTodayLocalKey, formatDateKey, formatContractCode } from '../utils/dateUtils';
 
 export default function Receipts() {
-    const { user } = useApp();
+    const { contracts, clients, navigateTo, setSelectedContractId } = useApp();
+    const { showToast } = useToast();
+    const { maskBRL } = usePrivacy();
     const [receipts, setReceipts] = useState<Receipt[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [showNewModal, setShowNewModal] = useState(false);
@@ -15,14 +19,13 @@ export default function Receipts() {
     const [receiptToDelete, setReceiptToDelete] = useState<string | null>(null);
     const [searchTerm, setSearchTerm] = useState('');
 
-    // Form State
     const [newReceipt, setNewReceipt] = useState<Partial<Receipt>>({
         clientName: '',
         clientDoc: '',
         value: 0,
         concept: '',
         paymentMethod: 'Pix',
-        date: new Date().toISOString().split('T')[0]
+        date: getTodayLocalKey()
     });
 
     useEffect(() => {
@@ -47,18 +50,18 @@ export default function Receipts() {
             setReceipts(prev => [saved, ...prev]);
             setShowNewModal(false);
             setPrintReceipt(saved);
-            // Reset form
             setNewReceipt({
                 clientName: '',
                 clientDoc: '',
                 value: 0,
                 concept: '',
                 paymentMethod: 'Pix',
-                date: new Date().toISOString().split('T')[0]
+                date: getTodayLocalKey()
             });
+            showToast('success', 'Recibo emitido com sucesso!');
         } catch (error) {
             console.error('Error creating receipt:', error);
-            alert('Erro ao criar recibo.');
+            showToast('error', 'Erro ao criar recibo.');
         }
     };
 
@@ -68,96 +71,135 @@ export default function Receipts() {
             await receiptsAPI.delete(receiptToDelete);
             setReceipts(prev => prev.filter(r => r.id !== receiptToDelete));
             setReceiptToDelete(null);
+            showToast('info', 'Recibo removido.');
         } catch (error) {
             console.error('Error deleting receipt:', error);
+            showToast('error', 'Erro ao remover recibo.');
         }
     };
 
     const filteredReceipts = useMemo(() => {
+        const q = searchTerm.toLowerCase();
         return receipts.filter(r =>
-            r.clientName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            r.number.toString().includes(searchTerm) ||
-            r.concept.toLowerCase().includes(searchTerm.toLowerCase())
+            (r.clientName || '').toLowerCase().includes(q) ||
+            (r.number !== undefined && r.number !== null ? r.number.toString().includes(q) : false) ||
+            (r.concept || '').toLowerCase().includes(q)
         );
     }, [receipts, searchTerm]);
 
+    const totalEmitted = useMemo(
+        () => filteredReceipts.reduce((acc, r) => acc + (r.value || 0), 0),
+        [filteredReceipts]
+    );
+
+    const formatBRL = (val: number) => maskBRL(val);
+
     return (
-        <div className="h-full flex flex-col bg-bg-light">
-            <header className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
+        <div className="w-full h-full flex flex-col gap-4 pb-4 animate-in fade-in duration-500">
+            {/* Header */}
+            <header className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 shrink-0">
                 <div>
-                    <h1 className="text-2xl font-black text-navy tracking-tight">Recibos</h1>
-                    <p className="text-sm text-gray-400 font-medium">Gerenciamento e emissão de recibos</p>
+                    <h1 className="text-xl font-bold tracking-tight text-navy">Recibos</h1>
+                    <p className="text-[13px] text-slate-500 mt-0.5">
+                        Emissão e histórico de comprovantes de pagamento
+                    </p>
                 </div>
 
-                <div className="flex flex-col md:flex-row gap-3 w-full md:w-auto">
-                    <div className="relative w-full md:w-64">
-                        <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">search</span>
+                <div className="flex flex-col sm:flex-row gap-2.5 w-full sm:w-auto">
+                    <div className="relative w-full sm:w-64">
+                        <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-[17px]">
+                            search
+                        </span>
                         <input
                             type="text"
                             placeholder="Buscar recibos..."
                             value={searchTerm}
                             onChange={(e) => setSearchTerm(e.target.value)}
-                            className="w-full h-10 md:h-10 pl-9 pr-4 rounded-xl border border-gray-200 focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all text-sm font-medium"
+                            className="w-full h-9 pl-9 pr-3 rounded-lg border border-slate-200 bg-white focus:border-slate-300 outline-none text-[13px] text-navy placeholder:text-slate-400 transition-colors"
                         />
                     </div>
                     <button
                         onClick={() => setShowNewModal(true)}
-                        className="w-full md:w-auto h-12 md:h-10 px-4 bg-navy text-white font-bold rounded-xl shadow-lg shadow-navy/20 hover:scale-[1.02] flex items-center justify-center gap-2 active:scale-95 transition-all"
+                        className="w-full sm:w-auto h-9 px-3.5 bg-navy text-white text-[12.5px] font-semibold rounded-lg hover:bg-slate-800 flex items-center justify-center gap-1.5 transition-colors"
                     >
-                        <span className="material-symbols-outlined text-[20px]">add</span>
-                        Novo Recibo
+                        <span className="material-symbols-outlined text-[17px]">add</span>
+                        Novo recibo
                     </button>
                 </div>
             </header>
 
-            <div className="bg-white rounded-2xl shadow-sm border border-gray-100 flex-1 overflow-hidden flex flex-col">
+            {/* Summary Strip */}
+            <div className="grid grid-cols-2 gap-3 shrink-0 max-w-xl">
+                <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-3 flex items-center justify-between">
+                    <div>
+                        <p className="text-[11.5px] font-medium text-slate-500">Recibos listados</p>
+                        <p className="text-lg font-bold text-navy tabular-nums mt-0.5">{filteredReceipts.length}</p>
+                    </div>
+                    <span className="material-symbols-outlined text-[20px] text-slate-400">receipt_long</span>
+                </div>
+                <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-3 flex items-center justify-between">
+                    <div>
+                        <p className="text-[11.5px] font-medium text-slate-500">Volume emitido</p>
+                        <p className="text-lg font-bold text-navy tabular-nums mt-0.5">{formatBRL(totalEmitted)}</p>
+                    </div>
+                    <span className="material-symbols-outlined text-[20px] text-emerald-600">payments</span>
+                </div>
+            </div>
+
+            {/* Table / List Container */}
+            <div className="bg-white rounded-xl border border-slate-200/80 flex-1 overflow-hidden flex flex-col min-h-0">
                 {isLoading ? (
-                    <div className="p-8 text-center text-gray-400">Carregando...</div>
+                    <div className="p-10 text-center text-slate-400 text-[13px]">Carregando recibos...</div>
                 ) : filteredReceipts.length === 0 ? (
                     <div className="p-12 text-center flex flex-col items-center justify-center h-full">
-                        <div className="size-16 rounded-full bg-gray-50 flex items-center justify-center mb-4">
-                            <span className="material-symbols-outlined text-3xl text-gray-300">receipt_long</span>
+                        <div className="size-11 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-center mb-3 text-slate-400">
+                            <span className="material-symbols-outlined text-[22px]">receipt_long</span>
                         </div>
-                        <h3 className="text-navy font-bold text-lg">{searchTerm ? 'Nenhum resultado encontrado' : 'Nenhum recibo encontrado'}</h3>
-                        <p className="text-gray-400 text-sm mt-1 max-w-xs mx-auto">
-                            {searchTerm ? 'Tente buscar por outro termo.' : 'Emita recibos avulsos ou através dos contratos para manter o histórico organizado.'}
+                        <h3 className="text-navy font-semibold text-[14px]">
+                            {searchTerm ? 'Nenhum resultado encontrado' : 'Nenhum recibo emitido'}
+                        </h3>
+                        <p className="text-slate-400 text-[12.5px] mt-1 max-w-xs mx-auto">
+                            {searchTerm
+                                ? 'Tente buscar por outro número, cliente ou descrição.'
+                                : 'Emita recibos avulsos ou via contratos para manter seu histórico organizado.'}
                         </p>
                     </div>
                 ) : (
                     <>
-                        {/* Mobile View - Cards */}
-                        <div className="md:hidden overflow-auto flex-1 p-4 space-y-3">
+                        {/* Mobile View */}
+                        <div className="md:hidden overflow-auto flex-1 p-3 space-y-2.5">
                             {filteredReceipts.map(receipt => (
-                                <div key={receipt.id} className="bg-white border border-gray-100 rounded-xl p-4 shadow-sm hover:border-primary/30 transition-all">
-                                    <div className="flex justify-between items-start mb-2">
-                                        <div className="bg-navy/5 px-2 py-1 rounded text-xs font-mono font-bold text-navy">
-                                            #{receipt.number.toString().padStart(4, '0')}
-                                        </div>
-                                        <span className="text-xs text-gray-400 font-medium">
-                                            {new Date(receipt.date).toLocaleDateString('pt-BR')}
+                                <div key={receipt.id} className="bg-white border border-slate-200/80 rounded-xl p-3.5 space-y-2.5">
+                                    <div className="flex justify-between items-center">
+                                        <span className="px-2 py-0.5 rounded bg-slate-100 text-[11px] font-semibold text-navy tabular-nums">
+                                            #{(receipt.number ?? 0).toString().padStart(4, '0')}
+                                        </span>
+                                        <span className="text-[11.5px] text-slate-400 tabular-nums">
+                                            {formatDateBR(receipt.date)}
                                         </span>
                                     </div>
-                                    <h3 className="text-navy font-bold text-lg mb-1">{receipt.clientName}</h3>
-                                    <p className="text-sm text-gray-500 line-clamp-2 mb-3 leading-relaxed">{receipt.concept}</p>
-
-                                    <div className="flex justify-between items-center pt-3 border-t border-gray-50">
-                                        <div className="text-primary font-bold font-mono text-lg">
-                                            {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(receipt.value)}
-                                        </div>
+                                    <div>
+                                        <h3 className="text-navy font-semibold text-[13.5px]">{receipt.clientName}</h3>
+                                        <p className="text-[12px] text-slate-500 line-clamp-2 mt-0.5">{receipt.concept}</p>
+                                    </div>
+                                    <div className="flex justify-between items-center pt-2.5 border-t border-slate-100">
+                                        <span className="text-navy font-bold text-[14px] tabular-nums">
+                                            {formatBRL(receipt.value)}
+                                        </span>
                                         <div className="flex gap-2">
                                             <button
                                                 onClick={() => setPrintReceipt(receipt)}
-                                                className="size-9 rounded-lg bg-gray-50 text-gray-600 hover:bg-primary hover:text-white transition-all flex items-center justify-center"
+                                                className="size-10 md:size-8 rounded-xl md:rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 active:scale-95 flex items-center justify-center transition-all"
                                                 title="Imprimir"
                                             >
-                                                <span className="material-symbols-outlined text-[20px]">print</span>
+                                                <span className="material-symbols-outlined text-[19px] md:text-[17px]">print</span>
                                             </button>
                                             <button
                                                 onClick={() => setReceiptToDelete(receipt.id)}
-                                                className="size-9 rounded-lg bg-red-50 text-red-500 hover:bg-red-500 hover:text-white transition-all flex items-center justify-center"
+                                                className="size-10 md:size-8 rounded-xl md:rounded-lg border border-slate-200 text-red-500 hover:bg-red-50 active:scale-95 flex items-center justify-center transition-all"
                                                 title="Excluir"
                                             >
-                                                <span className="material-symbols-outlined text-[20px]">delete</span>
+                                                <span className="material-symbols-outlined text-[19px] md:text-[17px]">delete</span>
                                             </button>
                                         </div>
                                     </div>
@@ -165,50 +207,73 @@ export default function Receipts() {
                             ))}
                         </div>
 
-                        {/* Desktop View - Table */}
+                        {/* Desktop Table */}
                         <div className="hidden md:block overflow-auto flex-1">
-                            <table className="w-full text-left">
-                                <thead className="bg-gray-50 sticky top-0 z-10">
+                            <table className="w-full text-left border-collapse">
+                                <thead className="bg-slate-50/95 sticky top-0 z-10 border-b border-slate-200/80">
                                     <tr>
-                                        <th className="p-4 text-[10px] font-black uppercase text-gray-400 tracking-wider">Número</th>
-                                        <th className="p-4 text-[10px] font-black uppercase text-gray-400 tracking-wider">Cliente</th>
-                                        <th className="p-4 text-[10px] font-black uppercase text-gray-400 tracking-wider">Descrição / Conceito</th>
-                                        <th className="p-4 text-[10px] font-black uppercase text-gray-400 tracking-wider">Data</th>
-                                        <th className="p-4 text-[10px] font-black uppercase text-gray-400 tracking-wider">Forma</th>
-                                        <th className="p-4 text-[10px] font-black uppercase text-gray-400 tracking-wider">Valor</th>
-                                        <th className="p-4 text-[10px] font-black uppercase text-gray-400 tracking-wider text-right">Ações</th>
+                                        <th className="py-2.5 px-4 text-[11px] font-semibold uppercase text-slate-400 tracking-wider">Número</th>
+                                        <th className="py-2.5 px-4 text-[11px] font-semibold uppercase text-slate-400 tracking-wider">Cliente</th>
+                                        <th className="py-2.5 px-4 text-[11px] font-semibold uppercase text-slate-400 tracking-wider">Descrição</th>
+                                        <th className="py-2.5 px-4 text-[11px] font-semibold uppercase text-slate-400 tracking-wider">Data</th>
+                                        <th className="py-2.5 px-4 text-[11px] font-semibold uppercase text-slate-400 tracking-wider">Forma</th>
+                                        <th className="py-2.5 px-4 text-[11px] font-semibold uppercase text-slate-400 tracking-wider text-right">Valor</th>
+                                        <th className="py-2.5 px-4 text-[11px] font-semibold uppercase text-slate-400 tracking-wider text-right">Ações</th>
                                     </tr>
                                 </thead>
-                                <tbody className="divide-y divide-gray-50">
+                                <tbody className="divide-y divide-slate-100">
                                     {filteredReceipts.map(receipt => (
-                                        <tr key={receipt.id} className="hover:bg-blue-50/30 group transition-colors">
-                                            <td className="p-4 font-mono text-xs font-bold text-gray-500">#{receipt.number.toString().padStart(4, '0')}</td>
-                                            <td className="p-4 font-bold text-navy">{receipt.clientName}</td>
-                                            <td className="p-4 text-sm text-gray-600 truncate max-w-[200px]" title={receipt.concept}>{receipt.concept}</td>
-                                            <td className="p-4 text-sm text-gray-500">{new Date(receipt.date).toLocaleDateString('pt-BR')}</td>
-                                            <td className="p-4">
-                                                <span className="px-2 py-0.5 rounded-lg border border-gray-100 bg-gray-50 text-[10px] font-black text-navy uppercase tracking-tighter">
+                                        <tr key={receipt.id} className="hover:bg-slate-50/70 transition-colors">
+                                            <td className="py-3 px-4 text-[12.5px] font-semibold text-slate-500 tabular-nums">
+                                                #{(receipt.number ?? 0).toString().padStart(4, '0')}
+                                            </td>
+                                            <td className="py-3 px-4 text-[13px] font-semibold text-navy">
+                                                <div className="flex items-center gap-2">
+                                                    <span>{receipt.clientName}</span>
+                                                    {receipt.contractId && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setSelectedContractId(receipt.contractId!);
+                                                                navigateTo('contracts');
+                                                            }}
+                                                            className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-[10px] font-semibold text-navy transition-colors"
+                                                            title="Abrir contrato vinculado"
+                                                        >
+                                                            Ver contrato
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </td>
+                                            <td className="py-3 px-4 text-[12.5px] text-slate-600 truncate max-w-[260px]" title={receipt.concept}>
+                                                {receipt.concept}
+                                            </td>
+                                            <td className="py-3 px-4 text-[12.5px] text-slate-500 tabular-nums">
+                                                {formatDateBR(receipt.date)}
+                                            </td>
+                                            <td className="py-3 px-4">
+                                                <span className="px-2 py-0.5 rounded-md bg-slate-100 text-[11px] font-medium text-slate-700">
                                                     {receipt.paymentMethod}
                                                 </span>
                                             </td>
-                                            <td className="p-4 font-mono font-bold text-navy">
-                                                {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(receipt.value)}
+                                            <td className="py-3 px-4 text-[13px] font-semibold text-navy text-right tabular-nums">
+                                                {formatBRL(receipt.value)}
                                             </td>
-                                            <td className="p-4 text-right">
-                                                <div className="flex justify-end gap-1">
+                                            <td className="py-3 px-4 text-right">
+                                                <div className="inline-flex justify-end gap-1">
                                                     <button
                                                         onClick={() => setPrintReceipt(receipt)}
-                                                        className="size-8 rounded-lg text-gray-400 hover:text-navy hover:bg-white border border-transparent hover:border-gray-200 transition-all flex items-center justify-center"
+                                                        className="size-7 rounded-md text-slate-400 hover:text-navy hover:bg-slate-100 transition-colors inline-flex items-center justify-center"
                                                         title="Imprimir"
                                                     >
-                                                        <span className="material-symbols-outlined text-[18px]">print</span>
+                                                        <span className="material-symbols-outlined text-[17px]">print</span>
                                                     </button>
                                                     <button
                                                         onClick={() => setReceiptToDelete(receipt.id)}
-                                                        className="size-8 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-all flex items-center justify-center"
+                                                        className="size-7 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors inline-flex items-center justify-center"
                                                         title="Excluir"
                                                     >
-                                                        <span className="material-symbols-outlined text-[18px]">delete</span>
+                                                        <span className="material-symbols-outlined text-[17px]">delete</span>
                                                     </button>
                                                 </div>
                                             </td>
@@ -223,69 +288,132 @@ export default function Receipts() {
 
             {/* New Receipt Modal */}
             {showNewModal && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-                    <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden animate-in fade-in zoom-in duration-200">
+                <div
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 backdrop-blur-[2px] p-4"
+                    onClick={() => setShowNewModal(false)}
+                >
+                    <div
+                        className="bg-white w-full max-w-md rounded-xl border border-slate-200 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200"
+                        onClick={e => e.stopPropagation()}
+                    >
                         <form onSubmit={handleSave}>
-                            <div className="p-6 border-b border-gray-100 flex justify-between items-center">
-                                <h2 className="text-xl font-black text-navy tracking-tight">Novo Recibo Avulso</h2>
-                                <button type="button" onClick={() => setShowNewModal(false)} className="text-gray-400 hover:text-red-500 transition-colors">
-                                    <span className="material-symbols-outlined">close</span>
+                            <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center">
+                                <h2 className="text-base font-bold text-navy">Novo recibo avulso</h2>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowNewModal(false)}
+                                    className="size-7 rounded-md flex items-center justify-center text-slate-400 hover:text-navy hover:bg-slate-100 transition-colors"
+                                >
+                                    <span className="material-symbols-outlined text-[18px]">close</span>
                                 </button>
                             </div>
 
-                            <div className="p-6 space-y-4">
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                    <div className="space-y-1">
-                                        <label className="text-[10px] font-black uppercase text-gray-400 tracking-wider">Nome do Pagador / Cliente *</label>
+                            <div className="p-6 space-y-3.5">
+                                <div>
+                                    <label className="block text-[11px] font-semibold uppercase text-slate-500 tracking-wider mb-1">
+                                        Puxar dados de um contrato ativo (Opcional)
+                                    </label>
+                                    <select
+                                        value={newReceipt.contractId || ''}
+                                        onChange={e => {
+                                            const cId = e.target.value;
+                                            if (!cId) {
+                                                setNewReceipt(prev => ({ ...prev, contractId: undefined }));
+                                                return;
+                                            }
+                                            const c = contracts.find(x => x.id === cId);
+                                            if (!c) return;
+                                            const cl = clients.find(x => x.id === c.clientId);
+                                            setNewReceipt(prev => ({
+                                                ...prev,
+                                                contractId: c.id,
+                                                clientId: c.clientId,
+                                                clientName: cl?.name || c.clientName || prev.clientName || '',
+                                                clientDoc: cl?.cpf || prev.clientDoc || '',
+                                                value: c.paidAmount || c.totalValue || 0,
+                                                paymentMethod: c.paymentMethod || prev.paymentMethod || 'Pix',
+                                                concept: `Pagamento referente ao contrato #${formatContractCode(c)}${c.packageName ? ` (${c.packageName})` : ''}`
+                                            }));
+                                        }}
+                                        className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white focus:border-slate-400 outline-none text-[12.5px] font-medium text-navy"
+                                    >
+                                        <option value="">Preencher manualmente...</option>
+                                        {contracts
+                                            .filter(c => c.status !== 'Cancelado')
+                                            .map(c => (
+                                                <option key={c.id} value={c.id}>
+                                                    #{formatContractCode(c)} · {c.clientName || 'Cliente'} (R${' '}
+                                                    {Number(c.totalValue || 0).toLocaleString('pt-BR', {
+                                                        minimumFractionDigits: 2
+                                                    })}
+                                                    )
+                                                </option>
+                                            ))}
+                                    </select>
+                                </div>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                                    <div>
+                                        <label className="block text-[11px] font-semibold uppercase text-slate-500 tracking-wider mb-1">
+                                            Pagador / Cliente *
+                                        </label>
                                         <input
                                             type="text"
                                             required
-                                            className="w-full h-11 px-3 rounded-xl border border-gray-200 focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all font-bold text-navy"
+                                            className="w-full h-9 px-3 rounded-lg border border-slate-200 focus:border-slate-400 outline-none text-[13px] text-navy"
                                             value={newReceipt.clientName}
                                             onChange={e => setNewReceipt({ ...newReceipt, clientName: e.target.value })}
                                             placeholder="Ex: Mario Silva"
                                         />
                                     </div>
-                                    <div className="space-y-1">
-                                        <label className="text-[10px] font-black uppercase text-gray-400 tracking-wider">CPF/CNPJ (Opcional)</label>
+                                    <div>
+                                        <label className="block text-[11px] font-semibold uppercase text-slate-500 tracking-wider mb-1">
+                                            CPF/CNPJ (Opcional)
+                                        </label>
                                         <input
                                             type="text"
-                                            className="w-full h-11 px-3 rounded-xl border border-gray-200 focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all font-bold text-navy"
+                                            className="w-full h-9 px-3 rounded-lg border border-slate-200 focus:border-slate-400 outline-none text-[13px] text-navy tabular-nums"
                                             value={newReceipt.clientDoc || ''}
                                             onChange={e => setNewReceipt({ ...newReceipt, clientDoc: e.target.value })}
                                             placeholder="000.000.000-00"
                                         />
                                     </div>
                                 </div>
-                                <div className="grid grid-cols-2 gap-4">
-                                    <div className="space-y-1">
-                                        <label className="text-[10px] font-black uppercase text-gray-400 tracking-wider">Valor (R$)</label>
+
+                                <div className="grid grid-cols-2 gap-3.5">
+                                    <div>
+                                        <label className="block text-[11px] font-semibold uppercase text-slate-500 tracking-wider mb-1">
+                                            Valor (R$) *
+                                        </label>
                                         <input
                                             type="number"
                                             required
                                             min="0"
                                             step="0.01"
-                                            className="w-full h-11 px-3 rounded-xl border border-gray-200 focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all font-bold text-navy"
-                                            value={newReceipt.value}
-                                            onChange={e => setNewReceipt({ ...newReceipt, value: parseFloat(e.target.value) })}
+                                            className="w-full h-9 px-3 rounded-lg border border-slate-200 focus:border-slate-400 outline-none text-[13px] text-navy tabular-nums"
+                                            value={newReceipt.value ?? 0}
+                                            onChange={e => setNewReceipt({ ...newReceipt, value: parseFloat(e.target.value) || 0 })}
                                         />
                                     </div>
-                                    <div className="space-y-1">
-                                        <label className="text-[10px] font-black uppercase text-gray-400 tracking-wider">Data</label>
+                                    <div>
+                                        <label className="block text-[11px] font-semibold uppercase text-slate-500 tracking-wider mb-1">
+                                            Data *
+                                        </label>
                                         <input
                                             type="date"
                                             required
-                                            className="w-full h-11 px-3 rounded-xl border border-gray-200 focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all font-bold text-navy text-sm"
-                                            value={newReceipt.date ? new Date(newReceipt.date).toISOString().split('T')[0] : ''}
+                                            className="w-full h-9 px-3 rounded-lg border border-slate-200 focus:border-slate-400 outline-none text-[13px] text-navy tabular-nums"
+                                            value={formatDateKey(newReceipt.date) || ''}
                                             onChange={e => setNewReceipt({ ...newReceipt, date: e.target.value })}
                                         />
                                     </div>
                                 </div>
 
-                                <div className="space-y-1">
-                                    <label className="text-[10px] font-black uppercase text-gray-400 tracking-wider">Forma de Pagamento</label>
+                                <div>
+                                    <label className="block text-[11px] font-semibold uppercase text-slate-500 tracking-wider mb-1">
+                                        Forma de pagamento
+                                    </label>
                                     <select
-                                        className="w-full h-11 px-3 rounded-xl border border-gray-200 focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all font-bold text-navy text-sm appearance-none bg-white"
+                                        className="w-full h-9 px-3 rounded-lg border border-slate-200 focus:border-slate-400 outline-none text-[13px] text-navy bg-white"
                                         value={newReceipt.paymentMethod}
                                         onChange={e => setNewReceipt({ ...newReceipt, paymentMethod: e.target.value })}
                                     >
@@ -298,11 +426,13 @@ export default function Receipts() {
                                     </select>
                                 </div>
 
-                                <div className="space-y-1">
-                                    <label className="text-[10px] font-black uppercase text-gray-400 tracking-wider">Referente a (Descrição)</label>
+                                <div>
+                                    <label className="block text-[11px] font-semibold uppercase text-slate-500 tracking-wider mb-1">
+                                        Referente a *
+                                    </label>
                                     <textarea
                                         required
-                                        className="w-full p-3 rounded-xl border border-gray-200 focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all font-medium text-navy text-sm resize-none h-24"
+                                        className="w-full p-3 rounded-lg border border-slate-200 focus:border-slate-400 outline-none text-[13px] text-navy resize-none h-24"
                                         value={newReceipt.concept}
                                         onChange={e => setNewReceipt({ ...newReceipt, concept: e.target.value })}
                                         placeholder="Ex: Entrada do aluguel do terno azul..."
@@ -310,16 +440,25 @@ export default function Receipts() {
                                 </div>
                             </div>
 
-                            <div className="p-4 bg-gray-50 flex justify-end gap-2 border-t border-gray-100">
-                                <button type="button" onClick={() => setShowNewModal(false)} className="px-6 h-11 rounded-xl bg-white border border-gray-200 text-gray-600 font-bold hover:bg-gray-50 active:scale-95 transition-all text-sm">Cancelar</button>
-                                <button type="submit" className="px-6 h-11 rounded-xl bg-primary text-white font-bold shadow-lg shadow-primary/30 hover:bg-primary/90 active:scale-95 transition-all text-sm">Salvar e Imprimir</button>
+                            <div className="px-6 py-3.5 bg-slate-50/60 flex justify-end gap-2 border-t border-slate-100">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowNewModal(false)}
+                                    className="h-9 px-4 rounded-lg bg-white border border-slate-200 text-slate-600 text-[12.5px] font-medium hover:bg-slate-50 transition-colors"
+                                >
+                                    Cancelar
+                                </button>
+                                <button
+                                    type="submit"
+                                    className="h-9 px-4 rounded-lg bg-navy text-white text-[12.5px] font-semibold hover:bg-slate-800 transition-colors"
+                                >
+                                    Salvar e imprimir
+                                </button>
                             </div>
                         </form>
                     </div>
                 </div>
             )}
-
-            {/* Print Overlay */}
 
             {printReceipt && (
                 <PrintableReceipt

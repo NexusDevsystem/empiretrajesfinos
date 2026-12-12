@@ -1,20 +1,24 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../contexts/AppContext';
 import { useToast } from '../contexts/ToastContext';
-import { Item, Toast } from '../types';
+import { usePrivacy } from '../contexts/PrivacyContext';
+import { Item } from '../types';
 import NewItemModal from './NewItemModal';
 import StockDetailsModal from './StockDetailsModal';
+import { getTodayLocalKey, formatDateKey } from '../utils/dateUtils';
 
 export default function Inventory() {
-    const { items, contracts, addItem, deleteItem, profile } = useApp();
+    const { items, contracts, addItem, profile } = useApp();
     const { showToast } = useToast();
+    const { maskBRL } = usePrivacy();
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [selectedGroup, setSelectedGroup] = useState<Item[] | null>(null);
     const [searchTerm, setSearchTerm] = useState('');
+    const [typeFilter, setTypeFilter] = useState('Todos');
+    const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
 
     const isSeller = profile?.role === 'vendedor';
 
-    // Group items by name + type + size + color (unique product identifier)
     const groupedItems = useMemo(() => {
         const groups: Record<string, Item[]> = {};
         items.forEach(item => {
@@ -27,31 +31,86 @@ export default function Inventory() {
         return groups;
     }, [items]);
 
-    // Filter aggregated groups
+    const itemTypes = useMemo(() => {
+        const set = new Set(items.map(i => i.type).filter(Boolean));
+        return ['Todos', ...Array.from(set).sort()];
+    }, [items]);
+
+    const today = getTodayLocalKey();
+
+    const computedGroups = useMemo(() => {
+        return Object.values(groupedItems).map(group => {
+            const product = group[0];
+            const groupKey = `${product.name}|${product.type}|${product.size}|${product.color || ''}`;
+            const totalQty = group.reduce((sum, item) => sum + (item.totalQuantity ?? 1), 0);
+
+            let availableQty = 0;
+            let rentedQty = 0;
+
+            group.forEach(item => {
+                const operationalStatuses = ['Disponível', 'Alugado', 'Reservado'];
+                const isPhysicallyBlocked = !operationalStatuses.includes(item.status);
+
+                const bookedUnits = contracts.reduce((count, c) => {
+                    if (c.status === 'Cancelado' || c.status === 'Finalizado' || c.status === 'Rascunho') return count;
+                    const start = formatDateKey(c.startDate || c.eventDate);
+                    const end = c.contractType === 'Venda' ? '2100-01-01' : formatDateKey(c.endDate || c.eventDate);
+                    if (!start || !end) return count;
+                    // Contabiliza como ocupado se hoje está no período OR contrato Ativo atrasado (ainda não devolvido)
+                    const isOverdueActive = c.status === 'Ativo' && c.contractType !== 'Venda' && today > end;
+                    if (!isOverdueActive && (today < start || today > end)) return count;
+                    return count + [...(c.items || []), ...(c.saleItems || [])].filter(id => id === item.id).length;
+                }, 0);
+
+                rentedQty += bookedUnits;
+
+                const total = item.totalQuantity ?? 1;
+                const maintenanceUnits = isPhysicallyBlocked ? 1 : 0;
+                const available = Math.max(0, total - bookedUnits - maintenanceUnits);
+                availableQty += available;
+            });
+
+            return { group, product, groupKey, totalQty, availableQty, rentedQty };
+        });
+    }, [groupedItems, contracts, today]);
+
     const filteredGroups = useMemo(() => {
-        return Object.values(groupedItems).filter(group => {
-            const representative = group[0];
-            const search = searchTerm.toLowerCase();
+        const q = searchTerm.toLowerCase();
+        return computedGroups.filter(({ group, product }) => {
+            const matchesType = typeFilter === 'Todos' || product.type === typeFilter;
+            if (!matchesType) return false;
             return (
-                representative.name.toLowerCase().includes(search) ||
-                representative.type.toLowerCase().includes(search) ||
-                group.some(item => item.code && item.code.toLowerCase().includes(search))
+                !q ||
+                (product.name || '').toLowerCase().includes(q) ||
+                (product.type || '').toLowerCase().includes(q) ||
+                (product.color || '').toLowerCase().includes(q) ||
+                group.some(item => item.code && item.code.toLowerCase().includes(q))
             );
         });
-    }, [groupedItems, searchTerm]);
+    }, [computedGroups, searchTerm, typeFilter]);
+
+    const summary = useMemo(() => {
+        return computedGroups.reduce(
+            (acc, g) => {
+                acc.total += g.totalQty;
+                acc.available += g.availableQty;
+                acc.rented += g.rentedQty;
+                return acc;
+            },
+            { total: 0, available: 0, rented: 0 }
+        );
+    }, [computedGroups]);
 
     const handleSave = async (newItemData: Partial<Item> & { quantity?: number }) => {
         if (newItemData.name) {
             try {
                 const qty = newItemData.quantity || 1;
-
-                // Criar um único item com quantidade ao invés de múltiplos itens
                 await addItem({
                     id: Math.random().toString(36).substring(2, 9) + Date.now().toString(36),
                     name: newItemData.name,
                     type: newItemData.type || 'Traje',
                     size: newItemData.size || '-',
-                    status: newItemData.status as Item['status'] || 'Disponível',
+                    status: (newItemData.status as Item['status']) || 'Disponível',
                     statusColor: 'primary',
                     color: newItemData.color || '',
                     img: newItemData.img || 'https://placehold.co/400x600?text=Sem+Imagem',
@@ -59,8 +118,7 @@ export default function Inventory() {
                     code: newItemData.code || '',
                     note: '',
                     price: newItemData.price || 0,
-
-                    // Campos de quantidade
+                    salePrice: newItemData.salePrice || undefined,
                     totalQuantity: qty,
                     availableQuantity: qty,
                     rentedUnits: 0
@@ -77,175 +135,239 @@ export default function Inventory() {
         }
     };
 
+    const formatBRL = (val: number) => maskBRL(val);
+
     return (
-        <div className="flex flex-col gap-8 pb-20">
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                <div className="flex flex-col gap-1 md:gap-2">
-                    <h1 className="text-2xl md:text-4xl font-black text-navy leading-tight tracking-tight flex items-center">
-                        Vestuário
-                    </h1>
-                    <p className="text-gray-500 text-xs md:text-sm max-w-2xl">
-                        Gerencie o ciclo de vida, disponibilidade e manutenção dos ativos de luxo.
+        <div className="w-full flex flex-col gap-4 pb-10 animate-in fade-in duration-500">
+            {/* Header */}
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                <div>
+                    <h1 className="text-xl font-bold tracking-tight text-navy">Vestuário</h1>
+                    <p className="text-[13px] text-slate-500 mt-0.5">
+                        Acervo, grade de disponibilidade e controle de unidades
                     </p>
                 </div>
                 {!isSeller && (
                     <button
                         onClick={() => setIsModalOpen(true)}
-                        className="w-full md:w-auto flex items-center justify-center gap-2 rounded-xl h-12 px-8 bg-navy text-white text-xs md:text-sm font-black uppercase tracking-widest shadow-lg shadow-navy/20 hover:scale-[1.02] transition-all active:scale-95 shrink-0"
+                        className="w-full sm:w-auto h-9 inline-flex items-center justify-center gap-1.5 px-3.5 rounded-lg bg-navy text-white text-[12.5px] font-semibold hover:bg-slate-800 transition-colors shrink-0"
                     >
-                        <span className="material-symbols-outlined text-lg">add</span>
-                        <span>Novo Item</span>
+                        <span className="material-symbols-outlined text-[17px]">add</span>
+                        <span>Novo item</span>
                     </button>
                 )}
             </div>
 
-            {/* Filter */}
-            <div className="bg-white p-3 rounded-2xl border border-gray-100 shadow-sm">
-                <div className="relative group">
-                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                        <span className="material-symbols-outlined text-gray-400 group-focus-within:text-gold transition-colors">search</span>
+            {/* Summary Strip */}
+            <div className="grid grid-cols-3 gap-3">
+                <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-3 flex items-center justify-between">
+                    <div>
+                        <p className="text-[11.5px] font-medium text-slate-500">Total de peças</p>
+                        <p className="text-lg font-bold text-navy tabular-nums mt-0.5">{summary.total}</p>
                     </div>
-                    <input
-                        value={searchTerm}
-                        onChange={(e) => setSearchTerm(e.target.value)}
-                        className="block w-full h-12 pl-10 pr-3 py-2.5 border-none rounded-xl bg-gray-50 text-navy placeholder-gray-400 focus:outline-none focus:ring-4 focus:ring-gold/5 focus:border-gold transition-all font-medium text-sm"
-                        placeholder="Buscar por nome, tipo ou código..."
-                    />
+                    <span className="material-symbols-outlined text-[20px] text-slate-400">checkroom</span>
+                </div>
+                <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-3 flex items-center justify-between">
+                    <div>
+                        <p className="text-[11.5px] font-medium text-slate-500">Disponíveis hoje</p>
+                        <p className="text-lg font-bold text-navy tabular-nums mt-0.5">{summary.available}</p>
+                    </div>
+                    <span className="material-symbols-outlined text-[20px] text-emerald-600">check_circle</span>
+                </div>
+                <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-3 flex items-center justify-between">
+                    <div>
+                        <p className="text-[11.5px] font-medium text-slate-500">Alugados hoje</p>
+                        <p className="text-lg font-bold text-navy tabular-nums mt-0.5">{summary.rented}</p>
+                    </div>
+                    <span className="material-symbols-outlined text-[20px] text-primary">outbox</span>
                 </div>
             </div>
 
+            {/* Filter Toolbar */}
+            <div className="bg-white rounded-xl border border-slate-200/80 p-2.5 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5">
+                <div className="relative flex-1 max-w-md">
+                    <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-[18px]">
+                        search
+                    </span>
+                    <input
+                        value={searchTerm}
+                        onChange={(e) => setSearchTerm(e.target.value)}
+                        className="w-full h-9 pl-9 pr-3 rounded-lg bg-slate-50/80 border border-slate-200/70 text-[13px] text-navy placeholder-slate-400 focus:outline-none focus:bg-white focus:border-slate-300 transition-colors"
+                        placeholder="Buscar por nome, tipo ou código..."
+                    />
+                </div>
 
-            {/* Items Grid (Grouped by product) */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-                {filteredGroups.map((group) => {
-                    const product = group[0];
-                    const groupKey = `${product.name}|${product.type}|${product.size}|${product.color || ''}`;
+                <div className="flex items-center justify-between md:justify-end gap-2">
+                    <div className="relative">
+                        <select
+                            value={typeFilter}
+                            onChange={(e) => setTypeFilter(e.target.value)}
+                            className="h-9 pl-3 pr-8 rounded-lg border border-slate-200 bg-white text-[12.5px] font-medium text-slate-700 outline-none appearance-none cursor-pointer"
+                        >
+                            {itemTypes.map(t => (
+                                <option key={t} value={t}>{t === 'Todos' ? 'Todas categorias' : t}</option>
+                            ))}
+                        </select>
+                        <span className="material-symbols-outlined absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 text-[16px] pointer-events-none">
+                            expand_more
+                        </span>
+                    </div>
 
-                    // Usar campos de quantidade se disponíveis, senão usar contagem de itens (compatibilidade)
-                    const totalQty = group.reduce((sum, item) => sum + (item.totalQuantity || 1), 0);
+                    <div className="hidden md:inline-flex items-center bg-slate-100/80 p-0.5 rounded-lg border border-slate-200/60">
+                        <button
+                            onClick={() => setViewMode('grid')}
+                            title="Grade visual"
+                            className={`size-7 flex items-center justify-center rounded-md transition-all ${
+                                viewMode === 'grid' ? 'bg-white text-navy shadow-sm' : 'text-slate-400 hover:text-navy'
+                            }`}
+                        >
+                            <span className="material-symbols-outlined text-[17px]">grid_view</span>
+                        </button>
+                        <button
+                            onClick={() => setViewMode('table')}
+                            title="Tabela"
+                            className={`size-7 flex items-center justify-center rounded-md transition-all ${
+                                viewMode === 'table' ? 'bg-white text-navy shadow-sm' : 'text-slate-400 hover:text-navy'
+                            }`}
+                        >
+                            <span className="material-symbols-outlined text-[17px]">table_rows</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
 
-                    // Calcular quantidade disponível e alugada
-                    let availableQty = 0;
-                    let rentedQty = 0;
-
-                    const today = new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD local
-
-                    group.forEach(item => {
-                        // 1. Identify if the item has a "blocking" physical status (Laundry, Atelier, etc.)
-                        const operationalStatuses = ['Disponível', 'Alugado', 'Reservado', 'Devolução'];
-                        const isPhysicallyBlocked = !operationalStatuses.includes(item.status);
-
-                        // 2. Count how many units of THIS item ID are in contracts for today
-                        const bookedUnits = contracts.reduce((count, c) => {
-                            if (c.status === 'Cancelado' || c.status === 'Finalizado') return count;
-
-                            const start = c.startDate.split('T')[0];
-                            const end = c.endDate.split('T')[0];
-                            const isTodayInRange = today >= start && today <= end;
-
-                            if (!isTodayInRange) return count;
-
-                            // Count occurrences of this item ID in the contract
-                            return count + c.items.filter(id => id === item.id).length;
-                        }, 0);
-
-                        rentedQty += bookedUnits;
-
-                        // 3. Universal Logic: Physical Status blocks 1 unit, Contracts block N units.
-                        const total = item.totalQuantity || 1;
-                        const maintenanceUnits = isPhysicallyBlocked ? 1 : 0;
-
-                        const available = Math.max(0, total - bookedUnits - maintenanceUnits);
-                        availableQty += available;
-                    });
-
-                    return (
+            {/* Content */}
+            {filteredGroups.length === 0 ? (
+                <div className="bg-white rounded-xl border border-slate-200/80 py-16 text-center">
+                    <span className="material-symbols-outlined text-[28px] text-slate-300 mb-2 block">checkroom</span>
+                    <p className="text-[14px] font-semibold text-navy">Nenhum traje encontrado</p>
+                    <p className="text-[12.5px] text-slate-400 mt-1">Tente ajustar a busca ou categoria selecionada.</p>
+                </div>
+            ) : viewMode === 'table' ? (
+                <div className="bg-white rounded-xl border border-slate-200/80 overflow-hidden">
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse">
+                            <thead className="bg-slate-50/90 border-b border-slate-200/80">
+                                <tr>
+                                    <th className="py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Peça</th>
+                                    <th className="py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Categoria</th>
+                                    <th className="py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Tam.</th>
+                                    <th className="py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400 text-right">Diária</th>
+                                    <th className="py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400 text-right">Disponível</th>
+                                    <th className="py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400 text-right">Total</th>
+                                    <th className="py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Status</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                                {filteredGroups.map(({ group, product, groupKey, totalQty, availableQty }) => (
+                                    <tr
+                                        key={groupKey}
+                                        onClick={() => setSelectedGroup(group)}
+                                        className="hover:bg-slate-50/80 transition-colors cursor-pointer"
+                                    >
+                                        <td className="py-3 px-4">
+                                            <div className="flex items-center gap-3">
+                                                <div
+                                                    className="size-9 rounded-lg bg-slate-100 bg-cover bg-center border border-slate-200 shrink-0"
+                                                    style={{ backgroundImage: `url('${product.img}')` }}
+                                                />
+                                                <div className="min-w-0">
+                                                    <p className="text-[13px] font-semibold text-navy truncate">{product.name}</p>
+                                                    {product.code && <p className="text-[11px] text-slate-400 tabular-nums">#{product.code}</p>}
+                                                </div>
+                                            </div>
+                                        </td>
+                                        <td className="py-3 px-4 text-[12.5px] text-slate-600">{product.type}</td>
+                                        <td className="py-3 px-4 text-[12.5px] font-semibold text-navy">{product.size}</td>
+                                        <td className="py-3 px-4 text-[13px] font-semibold text-navy text-right tabular-nums">
+                                            {formatBRL(product.price || 0)}
+                                        </td>
+                                        <td className="py-3 px-4 text-[13px] font-semibold text-navy text-right tabular-nums">{availableQty}</td>
+                                        <td className="py-3 px-4 text-[12.5px] text-slate-500 text-right tabular-nums">{totalQty}</td>
+                                        <td className="py-3 px-4">
+                                            <span
+                                                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                                                    availableQty > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'
+                                                }`}
+                                            >
+                                                <span className={`size-1.5 rounded-full ${availableQty > 0 ? 'bg-emerald-500' : 'bg-red-500'}`} />
+                                                {availableQty > 0 ? 'Disponível' : 'Esgotado'}
+                                            </span>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
+                    {filteredGroups.map(({ group, product, groupKey, totalQty, availableQty, rentedQty }) => (
                         <div
                             key={groupKey}
                             onClick={() => setSelectedGroup(group)}
-                            className="group relative flex flex-col justify-end h-[440px] rounded-[24px] overflow-hidden cursor-pointer shadow-sm hover:shadow-2xl hover:-translate-y-1 transition-all duration-500 bg-gray-900"
+                            className="group bg-white rounded-xl border border-slate-200/80 overflow-hidden hover:border-slate-300 transition-colors cursor-pointer flex flex-col"
                         >
-                            {/* Background Image */}
-                            <div
-                                className="absolute inset-0 bg-cover bg-center transition-transform duration-700 group-hover:scale-110 opacity-90 group-hover:opacity-100"
-                                style={{ backgroundImage: `url('${product.img}')` }}
-                            />
-
-                            {/* Gradient Overlays */}
-                            <div className="absolute inset-0 bg-gradient-to-t from-navy via-navy/40 to-transparent opacity-90 group-hover:opacity-95 transition-opacity" />
-                            <div className="absolute inset-0 bg-gradient-to-b from-black/20 to-transparent opacity-100" />
-
-                            {/* Top Badges */}
-                            <div className="absolute top-4 left-4 flex flex-col gap-2 z-10">
-                                <span className="px-3 py-1.5 rounded-xl bg-white/10 backdrop-blur-md border border-white/10 text-white text-[10px] font-bold uppercase tracking-wider shadow-sm">
-                                    {product.type}
-                                </span>
-                            </div>
-
-                            {/* Status Indicator (Top Right) */}
-                            <div className="absolute top-4 right-4 z-10">
-                                <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full backdrop-blur-md border border-white/10 shadow-sm ${availableQty > 0 ? 'bg-emerald-500/20 text-emerald-100' : 'bg-red-500/20 text-red-100'}`}>
-                                    <div className={`size-2 rounded-full ${availableQty > 0 ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]' : 'bg-red-400'}`} />
-                                    <span className="text-[10px] font-bold uppercase">{availableQty > 0 ? 'Disponível' : 'Esgotado'}</span>
+                            <div className="relative aspect-[4/5] bg-slate-100 overflow-hidden">
+                                <div
+                                    className="w-full h-full bg-cover bg-center transition-transform duration-500 group-hover:scale-105"
+                                    style={{ backgroundImage: `url('${product.img}')` }}
+                                />
+                                <div className="absolute top-2.5 left-2.5">
+                                    <span className="px-2 py-0.5 rounded-md bg-white/90 backdrop-blur-sm text-navy text-[10.5px] font-semibold">
+                                        {product.type}
+                                    </span>
+                                </div>
+                                <div className="absolute top-2.5 right-2.5">
+                                    <span
+                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold backdrop-blur-sm ${
+                                            availableQty > 0
+                                                ? 'bg-emerald-50/95 text-emerald-700'
+                                                : 'bg-red-50/95 text-red-700'
+                                        }`}
+                                    >
+                                        <span className={`size-1.5 rounded-full ${availableQty > 0 ? 'bg-emerald-500' : 'bg-red-500'}`} />
+                                        {availableQty > 0 ? 'Disponível' : 'Esgotado'}
+                                    </span>
                                 </div>
                             </div>
 
-                            {/* Content Area */}
-                            <div className="relative p-6 space-y-5 z-10">
-                                {/* Main Info */}
-                                <div className="transform transition-transform duration-300 group-hover:-translate-y-1">
-                                    <div className="flex items-center justify-between mb-2">
-                                        <div className="size-8 rounded-lg bg-white/10 border border-white/10 text-white text-xs font-bold flex items-center justify-center">
+                            <div className="p-3.5 flex flex-col flex-1 justify-between gap-3">
+                                <div>
+                                    <div className="flex items-start justify-between gap-2">
+                                        <h3 className="text-[13.5px] font-semibold text-navy leading-snug line-clamp-2 group-hover:text-primary transition-colors">
+                                            {product.name}
+                                        </h3>
+                                        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-navy text-[10.5px] font-bold shrink-0">
                                             {product.size}
-                                        </div>
-                                        <div className="text-white/40 text-[10px] font-bold uppercase tracking-widest">
-                                            Total: {totalQty}
-                                        </div>
+                                        </span>
                                     </div>
-                                    <h3 className="text-2xl font-black text-white leading-tight tracking-tight line-clamp-2">{product.name}</h3>
-                                    {product.code && <p className="text-xs font-bold text-white/50 tracking-widest uppercase mt-1">#{product.code}</p>}
+                                    {product.code && (
+                                        <p className="text-[11px] text-slate-400 mt-0.5 tabular-nums">#{product.code}</p>
+                                    )}
                                 </div>
 
-                                {/* Stats Grid */}
-                                <div className="grid grid-cols-2 gap-3 pt-4 border-t border-white/10">
-                                    <div className="flex flex-col gap-1">
-                                        <span className="text-[10px] uppercase text-gray-400 font-bold tracking-wider">Disponíveis</span>
-                                        <div className="flex items-baseline gap-1">
-                                            <span className="text-xl font-black text-white">{availableQty}</span>
-                                            <span className="text-xs font-medium text-gray-500">unid.</span>
-                                        </div>
-                                    </div>
-                                    <div className="flex flex-col gap-1 border-l border-white/10 pl-4">
-                                        <span className="text-[10px] uppercase text-gray-400 font-bold tracking-wider">Alugados</span>
-                                        <div className="flex items-baseline gap-1">
-                                            <span className="text-xl font-black text-white/90">{rentedQty}</span>
-                                            <span className="text-xs font-medium text-gray-600">unid.</span>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-
-                            {/* Hover Action */}
-                            <div className="absolute inset-0 bg-primary/0 group-hover:bg-primary/5 transition-colors duration-300 pointer-events-none" />
-                            <div className="absolute right-5 bottom-24 opacity-0 group-hover:opacity-100 transform translate-x-4 group-hover:translate-x-0 transition-all duration-300 delay-75">
-                                <div className="size-12 rounded-full bg-gold text-navy flex items-center justify-center shadow-lg shadow-gold/20">
-                                    <span className="material-symbols-outlined">arrow_forward</span>
+                                <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11.5px]">
+                                    <span className="font-bold text-navy tabular-nums">
+                                        {formatBRL(product.price || 0)}
+                                    </span>
+                                    <span className="text-slate-500 tabular-nums">
+                                        <strong className="text-navy">{availableQty}</strong>/{totalQty} disp.
+                                        {rentedQty > 0 ? ` · ${rentedQty} alug.` : ''}
+                                    </span>
                                 </div>
                             </div>
                         </div>
-                    );
-                })}
-            </div>
+                    ))}
+                </div>
+            )}
 
-            {/* Modal Novo Item */}
             <NewItemModal
                 isOpen={isModalOpen}
                 onClose={() => setIsModalOpen(false)}
                 onSave={handleSave}
             />
 
-            {/* Modal Detalhes do Estoque */}
             <StockDetailsModal
                 isOpen={selectedGroup !== null}
                 onClose={() => setSelectedGroup(null)}

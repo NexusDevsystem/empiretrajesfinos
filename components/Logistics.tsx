@@ -2,287 +2,459 @@ import React, { useState, useMemo } from 'react';
 import { useApp } from '../contexts/AppContext';
 import { useToast } from '../contexts/ToastContext';
 import { Item, ItemStatus, Contract } from '../types';
+import { getTodayLocalKey, formatDateKey, formatContractCode } from '../utils/dateUtils';
 
 export default function Logistics() {
     const { items, updateItem, contracts, updateContractStatus, navigateTo, setSelectedContractId } = useApp();
     const { showToast } = useToast();
     const [activeTab, setActiveTab] = useState<'triagem' | 'lavanderia' | 'atelier'>('triagem');
     const [searchTerm, setSearchTerm] = useState('');
+    const [selectedProcIds, setSelectedProcIds] = useState<string[]>([]);
 
-    // Helper: Dates
-    const today = new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD local
+    const today = getTodayLocalKey();
 
-    // --- LOGIC: Daily Flow ---
-
-    // 1. Pickups Today (Saídas)
-    // Contracts starting TODAY that are 'Ativo' or 'Agendado'
     const todayPickups = useMemo(() => {
-        return contracts.filter(c =>
-            (c.contractType === 'Venda' ? c.eventDate.split('T')[0] === today : c.startDate.split('T')[0] === today) &&
-            (c.status === 'Agendado' || c.status === 'Ativo')
-        ).flatMap(c => {
-            return c.items.map(itemId => {
-                const item = items.find(i => i.id === itemId);
-                return { item, contract: c };
-            }).filter(x => x.item); // Filter out undefined if item moved/deleted
-        });
-    }, [contracts, items, today]);
+        const q = searchTerm.trim().toLowerCase();
+        return contracts
+            .filter(c => {
+                const targetDate = c.contractType === 'Venda'
+                    ? formatDateKey(c.eventDate || c.startDate)
+                    : formatDateKey(c.startDate || c.eventDate);
+                return Boolean(targetDate) && targetDate === today && (c.status === 'Agendado' || c.status === 'Ativo');
+            })
+            .flatMap(c => {
+                const allIds = [...(c.items || []), ...(c.saleItems || [])];
+                return allIds
+                    .map(itemId => {
+                        const item = items.find(i => i.id === itemId);
+                        return { item, contract: c };
+                    })
+                    .filter(x => {
+                        if (!x.item) return false;
+                        if (!q) return true;
+                        return (
+                            (x.item.name || '').toLowerCase().includes(q) ||
+                            (x.item.code || '').toLowerCase().includes(q) ||
+                            (x.contract.clientName || '').toLowerCase().includes(q)
+                        );
+                    });
+            });
+    }, [contracts, items, today, searchTerm]);
 
-    // 2. Returns Today (Retornos)
-    // Contracts ending TODAY that are 'Ativo'
-    // 2. Returns Today (Retornos)
-    // Contracts ending TODAY or BEFORE (Late) that are 'Ativo'
     const todayReturns = useMemo(() => {
-        return contracts.filter(c =>
-            c.contractType !== 'Venda' &&
-            c.endDate.split('T')[0] <= today && // Catches overdue returns too
-            c.status === 'Ativo'
-        ).flatMap(c => {
-            return c.items.map(itemId => {
-                const item = items.find(i => i.id === itemId);
-                return { item, contract: c };
-            }).filter(x => x.item);
-        });
-    }, [contracts, items, today]);
+        const q = searchTerm.trim().toLowerCase();
+        return contracts
+            .filter(c => {
+                const endKey = formatDateKey(c.endDate || c.eventDate);
+                return c.contractType !== 'Venda' && Boolean(endKey) && endKey <= today && c.status === 'Ativo';
+            })
+            .sort((a, b) => {
+                const ea = formatDateKey(a.endDate || a.eventDate);
+                const eb = formatDateKey(b.endDate || b.eventDate);
+                return ea.localeCompare(eb);
+            })
+            .flatMap(c =>
+                (c.items || [])
+                    .map(itemId => {
+                        const item = items.find(i => i.id === itemId);
+                        return { item, contract: c };
+                    })
+                    .filter(x => {
+                        if (!x.item) return false;
+                        if (!q) return true;
+                        return (
+                            (x.item.name || '').toLowerCase().includes(q) ||
+                            (x.item.code || '').toLowerCase().includes(q) ||
+                            (x.contract.clientName || '').toLowerCase().includes(q)
+                        );
+                    })
+            );
+    }, [contracts, items, today, searchTerm]);
 
+    const handleBulkPickupPending = async () => {
+        const pendingByContract = new Set<string>();
+        for (const entry of todayPickups) {
+            if (!entry.item) continue;
+            const isDone = entry.item.status === 'Alugado' || entry.item.status === 'Vendido';
+            const signed = Boolean(entry.contract.lesseeSignature || entry.contract.isPhysicallySigned);
+            if (!isDone && signed) pendingByContract.add(entry.contract.id);
+        }
+        if (pendingByContract.size === 0) {
+            showToast('info', 'Não há saídas assinadas pendentes para liberar.');
+            return;
+        }
+        try {
+            for (const cId of pendingByContract) {
+                await updateContractStatus(cId, 'Ativo');
+            }
+            showToast('success', `${pendingByContract.size} contrato(s) liberado(s) em lote!`);
+        } catch {
+            showToast('error', 'Erro ao liberar saídas em lote.');
+        }
+    };
 
-    // --- LOGIC: Backstage Processing ---
+    const handleBulkReceiveAllReturns = async () => {
+        const pendingReturnContracts = Array.from(
+            new Set(todayReturns.map(r => r.contract.id))
+        );
+        if (pendingReturnContracts.length === 0) return;
+        try {
+            for (const cId of pendingReturnContracts) {
+                await updateContractStatus(cId, 'Finalizado');
+            }
+            showToast('success', `${pendingReturnContracts.length} contrato(s) devolvido(s) e enviados para Triagem!`);
+        } catch {
+            showToast('error', 'Erro ao receber devoluções em lote.');
+        }
+    };
 
-    // Items in specific operational statuses
+    const handleBulkProcessingMove = async (status: ItemStatus, color: string, locationName: string) => {
+        if (selectedProcIds.length === 0) return;
+        try {
+            await Promise.all(
+                selectedProcIds.map(id =>
+                    updateItem(id, { status, statusColor: color, loc: locationName })
+                )
+            );
+            showToast('success', `${selectedProcIds.length} peça(s) movida(s) para ${locationName}!`);
+            setSelectedProcIds([]);
+        } catch {
+            showToast('error', 'Erro ao processar peças em lote.');
+        }
+    };
+
     const processingItems = useMemo(() => {
+        const q = searchTerm.trim().toLowerCase();
         return items.filter(i => {
             const matchesSearch =
-                i.name.toLowerCase().includes(searchTerm.toLowerCase());
-
+                !q ||
+                (i.name || '').toLowerCase().includes(q) ||
+                (i.code || '').toLowerCase().includes(q);
             if (!matchesSearch) return false;
 
             if (activeTab === 'triagem') return i.status === 'Devolução';
             if (activeTab === 'lavanderia') return i.status === 'Na Lavanderia';
-            if (activeTab === 'atelier') return i.status === 'No Atelier';
+            if (activeTab === 'atelier') return i.status === 'No Atelier' || i.status === 'Quarentena';
             return false;
         });
     }, [items, searchTerm, activeTab]);
 
-
-    // --- HANDLERS ---
-
-    const handleConfirmPickup = (itemId: string, itemName: string, contractId: string) => {
-        // Validation: Signature check (Digital OR Physical)
+    const handleConfirmPickup = async (itemId: string, itemName: string, contractId: string) => {
         const contract = contracts.find(c => c.id === contractId);
         if (contract && !contract.lesseeSignature && !contract.isPhysicallySigned) {
             showToast('error', 'Saída Bloqueada: Contrato sem assinatura!');
             return;
         }
 
-        // 1. Update Item Status
-        updateItem(itemId, { status: 'Alugado', statusColor: 'red' });
-        showToast('success', `${itemName} confirmado para saída!`);
+        try {
+            const targetStatus: ItemStatus = contract?.contractType === 'Venda' ? 'Vendido' : 'Alugado';
+            await updateItem(itemId, { status: targetStatus, statusColor: 'red' });
+            showToast('success', `${itemName} confirmado para saída!`);
 
-        // 2. Check Smart Start (Auto-Start Contract)
-        if (contract) {
-            // Check if ALL OTHER items are already 'Alugado'
-            const allOthersPickedUp = contract.items
-                .filter(id => id !== itemId) // Exclude current (we know it's being picked up)
-                .every(id => {
-                    const i = items.find(x => x.id === id);
-                    return i?.status === 'Alugado';
-                });
+            if (contract) {
+                const allIds = [...(contract.items || []), ...(contract.saleItems || [])];
+                const allOthersPickedUp = allIds
+                    .filter(id => id !== itemId)
+                    .every(id => {
+                        const i = items.find(x => x.id === id);
+                        return i?.status === 'Alugado' || i?.status === 'Vendido';
+                    });
 
-            if (allOthersPickedUp) {
-                updateContractStatus(contractId, 'Ativo');
-                showToast('info', `Contrato #${contractId} iniciado automaticamente!`);
+                if (allOthersPickedUp) {
+                    await updateContractStatus(contractId, 'Ativo');
+                    showToast('info', `Contrato #${formatContractCode(contract)} iniciado automaticamente!`);
+                }
             }
+        } catch {
+            showToast('error', 'Erro ao confirmar saída do item.');
         }
     };
 
-    const handleReceiveItem = (itemId: string, itemName: string, contractId: string) => {
-        // 1. Update Item Status
-        updateItem(itemId, { status: 'Devolução', statusColor: 'orange' });
-        showToast('info', `${itemName} recebido.Enviado para Triagem.`);
-
-        // 2. Check Smart Finish (Auto-Finalize Contract)
+    const handleReceiveItem = async (itemId: string, itemName: string, contractId: string) => {
         const contract = contracts.find(c => c.id === contractId);
-        if (contract) {
-            // Check if ALL OTHER items are already in 'Devolução' (or passed stages)
-            const allOthersReturned = contract.items
-                .filter(id => id !== itemId)
-                .every(id => {
-                    const i = items.find(x => x.id === id);
-                    // Consider returned if status is Devolução, Lavanderia, Atelier, etc.
-                    return ['Devolução', 'Na Lavanderia', 'No Atelier', 'Disponível'].includes(i?.status || '');
-                });
+        try {
+            if (contract) {
+                const balance = contract.balance !== undefined
+                    ? Number(contract.balance)
+                    : Math.max(0, Number(contract.totalValue || 0) - Number(contract.paidAmount || 0));
+                if (balance > 0) {
+                    showToast('info', `Atenção: Contrato #${formatContractCode(contract)} tinha saldo de R$ ${balance.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}, quitado na devolução.`);
+                }
 
-            if (allOthersReturned) {
-                updateContractStatus(contractId, 'Finalizado');
-                showToast('success', `Contrato #${contractId} finalizado automaticamente!`);
+                const allOthersReturned = (contract.items || [])
+                    .filter(id => id !== itemId)
+                    .every(id => {
+                        const i = items.find(x => x.id === id);
+                        return ['Devolução', 'Na Lavanderia', 'No Atelier', 'Quarentena', 'Disponível'].includes(i?.status || '');
+                    });
+
+                if (allOthersReturned) {
+                    await updateContractStatus(contractId, 'Finalizado');
+                    showToast('success', `Contrato #${formatContractCode(contract)} finalizado automaticamente!`);
+                }
             }
+
+            await updateItem(itemId, { status: 'Devolução', statusColor: 'orange' });
+            showToast('info', `${itemName} recebido. Enviado para Triagem.`);
+        } catch {
+            showToast('error', 'Erro ao receber devolução do item.');
         }
     };
 
-    const handleMoveTo = (itemId: string, status: ItemStatus, color: string, locationName: string) => {
-        updateItem(itemId, { status: status, statusColor: color });
-        showToast('success', `Item movido para ${locationName} `);
+    const handleMoveTo = async (itemId: string, status: ItemStatus, color: string, locationName: string) => {
+        try {
+            await updateItem(itemId, { status, statusColor: color, loc: locationName });
+            showToast('success', `Item movido para ${locationName}`);
+        } catch {
+            showToast('error', 'Erro ao atualizar status do item.');
+        }
     };
 
-    const handleRestock = (itemId: string) => {
-        updateItem(itemId, { status: 'Disponível', statusColor: 'primary' });
-        showToast('success', 'Item pronto! Devolvido ao estoque.');
+    const handleRestock = async (itemId: string) => {
+        try {
+            await updateItem(itemId, { status: 'Disponível', statusColor: 'primary', loc: 'Estoque' });
+            showToast('success', 'Item pronto! Devolvido ao estoque.');
+        } catch {
+            showToast('error', 'Erro ao retornar item para o estoque.');
+        }
     };
 
+    const totalProcessing = items.filter(i => ['Devolução', 'Na Lavanderia', 'No Atelier', 'Quarentena'].includes(i.status)).length;
 
-    // --- RENDER HELPERS ---
+    const tabs = [
+        {
+            id: 'triagem' as const,
+            label: 'Triagem',
+            icon: 'inbox',
+            count: items.filter(i => i.status === 'Devolução').length,
+        },
+        {
+            id: 'lavanderia' as const,
+            label: 'Lavanderia',
+            icon: 'local_laundry_service',
+            count: items.filter(i => i.status === 'Na Lavanderia').length,
+        },
+        {
+            id: 'atelier' as const,
+            label: 'Manutenção',
+            icon: 'content_cut',
+            count: items.filter(i => i.status === 'No Atelier' || i.status === 'Quarentena').length,
+        },
+    ];
 
-    const renderCard = (
-        data: { item: Item | undefined, contract: Contract },
+    const renderDailyCard = (
+        data: { item: Item | undefined; contract: Contract },
         action: 'pickup' | 'return'
     ) => {
         const { item, contract } = data;
         if (!item) return null;
 
-        const isDone = action === 'pickup'
-            ? item.status === 'Alugado'
-            : ['Devolução', 'Na Lavanderia', 'No Atelier', 'Disponível'].includes(item.status);
+        const isDone =
+            action === 'pickup'
+                ? item.status === 'Alugado' || item.status === 'Vendido'
+                : ['Devolução', 'Na Lavanderia', 'No Atelier', 'Quarentena', 'Disponível'].includes(item.status);
 
         const needsSignature = action === 'pickup' && !contract.lesseeSignature && !contract.isPhysicallySigned;
 
         return (
-            <div key={`${contract.id}-${item.id}`} className={`bg-white p-3 md:p-4 rounded-2xl border ${isDone ? 'border-green-100 bg-green-50/30' : (needsSignature ? 'border-amber-200 bg-amber-50/20 shadow-inner' : 'border-gray-100')} shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4 group transition-all`}>
-                <div className="flex gap-3 md:gap-4 items-center w-full sm:w-auto">
-                    <div className="size-14 md:size-16 rounded-xl bg-cover bg-center border border-gray-100 shadow-sm shrink-0" style={{ backgroundImage: `url('${item.img}')` }}></div>
+            <div
+                key={`${contract.id}-${item.id}`}
+                className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+                    isDone
+                        ? 'border-emerald-200/80 bg-emerald-50/40'
+                        : needsSignature
+                        ? 'border-amber-200 bg-amber-50/30'
+                        : 'border-slate-200/80 bg-white hover:border-slate-300'
+                }`}
+            >
+                <div className="flex gap-3 items-center min-w-0">
+                    <div
+                        className="size-12 rounded-lg bg-slate-100 bg-cover bg-center border border-slate-200 shrink-0"
+                        style={{ backgroundImage: `url('${item.img}')` }}
+                    />
                     <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 mb-0.5">
-                            <span className="text-[9px] font-black uppercase tracking-widest text-gray-400 bg-gray-50 px-1.5 py-0.5 rounded">{contract.eventType}</span>
+                        <div className="flex items-center gap-1.5 mb-0.5">
+                            {contract.eventType && (
+                                <span className="text-[10px] font-medium text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
+                                    {contract.eventType}
+                                </span>
+                            )}
+                            {action === 'pickup' && contract.isPhysicallySigned && !isDone && (
+                                <span className="text-[10px] font-medium text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
+                                    Assinado no papel
+                                </span>
+                            )}
                         </div>
-                        <p className="font-black text-navy leading-tight truncate">{item.name}</p>
+                        <p className="text-[13px] font-semibold text-navy truncate">{item.name}</p>
                         <button
                             onClick={() => {
                                 setSelectedContractId(contract.id);
                                 navigateTo('contracts');
                             }}
-                            className="text-[10px] md:text-xs text-primary hover:text-blue-700 mt-1 font-bold flex items-center gap-1 group/link"
+                            className="text-[11.5px] text-slate-500 hover:text-navy mt-0.5 font-medium inline-flex items-center gap-1 transition-colors"
                         >
-                            Contrato #{contract.id.split('-').length > 2 ? contract.id.split('-')[2] : contract.id.slice(-6)}
-                            <span className="material-symbols-outlined text-[12px] opacity-0 group-hover/link:opacity-100 transition-opacity">open_in_new</span>
+                            Contrato #{contract.customId || (contract.id.split('-').length > 2 ? contract.id.split('-')[2] : contract.id.slice(-6))}
+                            <span className="material-symbols-outlined text-[13px]">open_in_new</span>
                         </button>
                     </div>
                 </div>
 
                 {isDone ? (
-                    <div className="flex items-center gap-2 text-emerald-600 bg-emerald-50 border border-emerald-100 px-4 py-2 rounded-xl w-full sm:w-auto justify-center">
-                        <span className="material-symbols-outlined text-lg">check_circle</span>
-                        <span className="text-[10px] font-black uppercase tracking-widest">Concluído</span>
-                    </div>
+                    <span className="inline-flex items-center justify-center gap-1.5 text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-3 py-1.5 rounded-lg text-[11.5px] font-semibold shrink-0">
+                        <span className="material-symbols-outlined text-[15px]">check_circle</span>
+                        Concluído
+                    </span>
                 ) : needsSignature ? (
-                    <div className="flex flex-col gap-1 w-full sm:w-auto">
-                        <div className="flex items-center gap-2 text-amber-600 bg-amber-50 border border-amber-200 px-4 py-2 rounded-xl w-full justify-center">
-                            <span className="material-symbols-outlined text-lg animate-pulse">edit_note</span>
-                            <span className="text-[9px] font-black uppercase tracking-widest">Pendente de Assinatura</span>
-                        </div>
-                        <p className="text-[10px] text-amber-500 font-bold text-center italic">Não é possível liberar</p>
-                    </div>
+                    <span className="inline-flex items-center justify-center gap-1.5 text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-lg text-[11.5px] font-semibold shrink-0">
+                        <span className="material-symbols-outlined text-[15px]">edit_note</span>
+                        Assinatura pendente
+                    </span>
                 ) : (
-                    <div className="flex flex-col gap-2 w-full sm:w-auto">
-                        {action === 'pickup' && contract.isPhysicallySigned && !item.status.includes('Alugado') && (
-                            <div className="flex items-center gap-1.5 justify-center text-[9px] font-black text-emerald-600 uppercase tracking-tighter bg-emerald-50 py-1 rounded-lg border border-emerald-100 mb-1">
-                                <span className="material-symbols-outlined text-sm">inventory_2</span>
-                                Assinado no Papel
-                            </div>
-                        )}
-                        <button
-                            onClick={() => action === 'pickup' ? handleConfirmPickup(item.id, item.name, contract.id) : handleReceiveItem(item.id, item.name, contract.id)}
-                            className={`
-                                px-6 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest shadow-xl transition-all flex items-center justify-center gap-2 w-full sm:w-auto active:scale-95
-                                ${action === 'pickup'
-                                    ? 'bg-navy text-white shadow-navy/20 hover:bg-primary'
-                                    : 'bg-orange-500 text-white shadow-orange-500/20 hover:bg-orange-600'
-                                }
-                            `}
-                        >
-                            <span className="material-symbols-outlined text-lg">
-                                {action === 'pickup' ? 'outbox' : 'input'}
-                            </span>
-                            {action === 'pickup' ? 'Liberar Saída' : 'Receber'}
-                        </button>
-                    </div>
+                    <button
+                        onClick={() =>
+                            action === 'pickup'
+                                ? handleConfirmPickup(item.id, item.name, contract.id)
+                                : handleReceiveItem(item.id, item.name, contract.id)
+                        }
+                        className={`h-8 px-3.5 rounded-lg font-semibold text-[12px] inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors ${
+                            action === 'pickup'
+                                ? 'bg-navy text-white hover:bg-slate-800'
+                                : 'bg-orange-500 text-white hover:bg-orange-600'
+                        }`}
+                    >
+                        <span className="material-symbols-outlined text-[16px]">
+                            {action === 'pickup' ? 'outbox' : 'input'}
+                        </span>
+                        {action === 'pickup' ? 'Liberar saída' : 'Receber'}
+                    </button>
                 )}
             </div>
         );
     };
 
     return (
-        <div className="h-full flex flex-col bg-gray-50/50">
-            {/* Header / Command Center */}
-            <header className="px-4 md:px-8 py-4 md:py-6 bg-white border-b border-gray-200 shadow-sm z-10">
-                <div className="flex flex-col gap-4 md:gap-6">
-                    <div>
-                        <h1 className="text-xl md:text-2xl font-black text-navy tracking-tight flex items-center gap-2 md:gap-3">
-                            <span className="material-symbols-outlined text-2xl md:text-3xl text-primary">hub</span>
-                            Centro de Operações
-                        </h1>
-                        <p className="text-gray-500 text-xs md:text-sm mt-1">Gestão de fluxo diário e processamento de itens.</p>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-3">
-                        <div className="flex flex-col items-center justify-center p-3 md:p-4 bg-blue-50/50 rounded-2xl border border-blue-100/50">
-                            <span className="text-[9px] md:text-[10px] font-black uppercase text-blue-400 tracking-[0.15em] mb-1">Saídas</span>
-                            <span className="text-xl md:text-3xl font-black text-navy">{todayPickups.length}</span>
-                        </div>
-                        <div className="flex flex-col items-center justify-center p-3 md:p-4 bg-orange-50/50 rounded-2xl border border-orange-100/50">
-                            <span className="text-[9px] md:text-[10px] font-black uppercase text-orange-400 tracking-[0.15em] mb-1">Retornos</span>
-                            <span className="text-xl md:text-3xl font-black text-navy">{todayReturns.length}</span>
-                        </div>
-                        <div className="flex flex-col items-center justify-center p-3 md:p-4 bg-purple-50/50 rounded-2xl border border-purple-100/50">
-                            <span className="text-[9px] md:text-[10px] font-black uppercase text-purple-400 tracking-[0.15em] mb-1">Processo</span>
-                            <span className="text-xl md:text-3xl font-black text-navy">
-                                {items.filter(i => ['Devolução', 'Na Lavanderia', 'No Atelier'].includes(i.status)).length}
-                            </span>
-                        </div>
-                    </div>
+        <div className="w-full h-full flex flex-col gap-4 pb-4 animate-in fade-in duration-500">
+            {/* Header */}
+            <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+                <div>
+                    <h1 className="text-xl font-bold tracking-tight text-navy">Logística</h1>
+                    <p className="text-[13px] text-slate-500 mt-0.5">
+                        Saídas do dia, retornos, triagem, lavanderia e manutenção
+                    </p>
                 </div>
             </header>
 
-            {/* Main Content Split */}
-            <div className="flex-1 flex flex-col lg:overflow-hidden lg:flex-row">
+            {/* Compact KPI Strip */}
+            <div className="grid grid-cols-3 gap-3 shrink-0">
+                <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-3 flex items-center justify-between">
+                    <div>
+                        <p className="text-[11.5px] font-medium text-slate-500">Saídas hoje</p>
+                        <p className="text-lg font-bold text-navy tabular-nums mt-0.5">{todayPickups.length}</p>
+                    </div>
+                    <span className="material-symbols-outlined text-[20px] text-blue-600">outbox</span>
+                </div>
+                <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-3 flex items-center justify-between">
+                    <div>
+                        <p className="text-[11.5px] font-medium text-slate-500">Retornos esperados</p>
+                        <p className="text-lg font-bold text-navy tabular-nums mt-0.5">{todayReturns.length}</p>
+                    </div>
+                    <span className="material-symbols-outlined text-[20px] text-orange-500">input</span>
+                </div>
+                <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-3 flex items-center justify-between">
+                    <div>
+                        <p className="text-[11.5px] font-medium text-slate-500">Em processamento</p>
+                        <p className="text-lg font-bold text-navy tabular-nums mt-0.5">{totalProcessing}</p>
+                    </div>
+                    <span className="material-symbols-outlined text-[20px] text-slate-400">local_laundry_service</span>
+                </div>
+            </div>
 
-                {/* Daily Flow Section */}
-                <div className="flex flex-col bg-white/50 border-b lg:border-b-0 lg:border-r border-gray-200">
-                    <div className="p-4 md:p-6 lg:overflow-y-auto custom-scrollbar space-y-6 md:space-y-8">
+            {/* Main Split Container */}
+            <div className="flex-1 flex flex-col lg:flex-row bg-white border border-slate-200/80 rounded-xl lg:overflow-hidden min-h-0">
+                {/* Daily Flow (Left) */}
+                <div className="lg:w-[46%] border-b lg:border-b-0 lg:border-r border-slate-100 flex flex-col min-h-0">
+                    <div className="px-5 py-3.5 border-b border-slate-100 shrink-0">
+                        <h2 className="text-[14px] font-semibold text-navy">Fluxo diário</h2>
+                        <p className="text-[12px] text-slate-400">Retiradas e devoluções programadas</p>
+                    </div>
 
-                        {/* SAÍDAS */}
+                    <div className="flex-1 p-5 lg:overflow-y-auto space-y-6">
                         <section>
-                            <div className="flex items-center gap-2 md:gap-3 mb-3 md:mb-4">
-                                <span className="material-symbols-outlined text-2xl md:text-3xl text-blue-600">flight_takeoff</span>
-                                <h2 className="text-base md:text-lg font-black text-navy uppercase tracking-tight">Próximas Retiradas</h2>
+                            <div className="flex items-center justify-between mb-2.5">
+                                <h3 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400 flex items-center gap-2">
+                                    <span className="size-1.5 rounded-full bg-blue-500" />
+                                    Próximas retiradas
+                                </h3>
+                                <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
+                                    {todayPickups.length}
+                                </span>
                             </div>
-
-                            <div className="flex flex-col gap-2 md:gap-3">
+                            <div className="space-y-2">
                                 {todayPickups.length > 0 ? (
-                                    todayPickups.map(data => renderCard(data, 'pickup'))
+                                    todayPickups.map(data => renderDailyCard(data, 'pickup'))
                                 ) : (
-                                    <div className="p-4 md:p-6 border-2 border-dashed border-gray-200 rounded-xl flex flex-col items-center justify-center text-gray-400">
-                                        <span className="material-symbols-outlined text-2xl md:text-3xl mb-1">check_circle</span>
-                                        <p className="text-xs md:text-sm font-medium">Nenhuma saída pendente hoje.</p>
+                                    <div className="py-6 px-4 rounded-xl border border-slate-100 bg-slate-50/50 text-center text-slate-400">
+                                        <span className="material-symbols-outlined text-[22px] mb-1 block text-slate-300">
+                                            check_circle
+                                        </span>
+                                        <p className="text-[12.5px]">Nenhuma saída pendente hoje.</p>
                                     </div>
                                 )}
                             </div>
+                            {todayPickups.some(x => x.item && x.item.status !== 'Alugado' && x.item.status !== 'Vendido' && (x.contract.lesseeSignature || x.contract.isPhysicallySigned)) && (
+                                <button
+                                    type="button"
+                                    onClick={handleBulkPickupPending}
+                                    className="mt-2.5 w-full h-8 rounded-lg bg-navy text-white text-[11.5px] font-semibold hover:bg-slate-800 transition-colors flex items-center justify-center gap-1.5"
+                                >
+                                    <span className="material-symbols-outlined text-[15px]">done_all</span>
+                                    Liberar todas assinadas
+                                </button>
+                            )}
                         </section>
 
-                        <div className="w-full h-px bg-gray-100"></div>
-
-                        {/* RETORNOS */}
                         <section>
-                            <div className="flex items-center gap-2 md:gap-3 mb-3 md:mb-4">
-                                <span className="material-symbols-outlined text-2xl md:text-3xl text-orange-600">flight_land</span>
-                                <h2 className="text-base md:text-lg font-black text-navy uppercase tracking-tight">Retornos Esperados</h2>
+                            <div className="flex items-center justify-between mb-2.5">
+                                <h3 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400 flex items-center gap-2">
+                                    <span className="size-1.5 rounded-full bg-orange-500" />
+                                    Retornos esperados
+                                </h3>
+                                <div className="flex items-center gap-2">
+                                    {todayReturns.length > 1 && (
+                                        <button
+                                            type="button"
+                                            onClick={handleBulkReceiveAllReturns}
+                                            className="text-[11px] font-semibold text-navy hover:underline"
+                                        >
+                                            Receber todos
+                                        </button>
+                                    )}
+                                    <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
+                                        {todayReturns.length}
+                                    </span>
+                                </div>
                             </div>
-
-                            <div className="flex flex-col gap-2 md:gap-3">
+                            <div className="space-y-2">
                                 {todayReturns.length > 0 ? (
-                                    todayReturns.map(data => renderCard(data, 'return'))
+                                    todayReturns.map(data => {
+                                        const isOverdue = Boolean(formatDateKey(data.contract.endDate || data.contract.eventDate) < today);
+                                        return (
+                                            <div key={`${data.contract.id}-${data.item?.id}`} className="relative">
+                                                {isOverdue && (
+                                                    <span className="absolute -top-1.5 right-3 z-10 px-1.5 py-0.5 rounded bg-red-600 text-white text-[9px] font-bold tracking-wider uppercase">
+                                                        Atrasado
+                                                    </span>
+                                                )}
+                                                {renderDailyCard(data, 'return')}
+                                            </div>
+                                        );
+                                    })
                                 ) : (
-                                    <div className="p-4 md:p-6 border-2 border-dashed border-gray-200 rounded-xl flex flex-col items-center justify-center text-gray-400">
-                                        <span className="material-symbols-outlined text-2xl md:text-3xl mb-1">event_available</span>
-                                        <p className="text-xs md:text-sm font-medium">Nenhum retorno agendado hoje.</p>
+                                    <div className="py-6 px-4 rounded-xl border border-slate-100 bg-slate-50/50 text-center text-slate-400">
+                                        <span className="material-symbols-outlined text-[22px] mb-1 block text-slate-300">
+                                            event_available
+                                        </span>
+                                        <p className="text-[12.5px]">Nenhum retorno agendado hoje.</p>
                                     </div>
                                 )}
                             </div>
@@ -290,101 +462,175 @@ export default function Logistics() {
                     </div>
                 </div>
 
-                {/* Processing Hub Section */}
-                <div className="flex-1 flex flex-col bg-gray-50">
-                    {/* Tabs */}
-                    <div className="flex border-b border-gray-100 bg-white px-4 md:px-6 pt-2 md:pt-4 overflow-x-auto no-scrollbar gap-2">
-                        {[
-                            { id: 'triagem', label: 'Triagem', icon: 'inbox', color: 'orange' },
-                            { id: 'lavanderia', label: 'Lavanderia', icon: 'local_laundry_service', color: 'cyan' },
-                            { id: 'atelier', label: 'Manutenção', icon: 'content_cut', color: 'purple' },
-                        ].map(tab => (
-                            <button
-                                key={tab.id}
-                                onClick={() => setActiveTab(tab.id as any)}
-                                className={`
-                                    flex items-center gap-2 px-4 md:px-6 py-3 border-b-2 font-black text-[10px] md:text-xs tracking-widest uppercase transition-all whitespace-nowrap rounded-t-xl
-                                    ${activeTab === tab.id
-                                        ? `border-${tab.color}-500 text-${tab.color}-600 bg-${tab.color}-50/10`
-                                        : 'border-transparent text-gray-400 hover:text-gray-600 hover:bg-gray-50'
-                                    }
-                                `}
-                            >
-                                <span className="material-symbols-outlined text-lg">{tab.icon}</span>
-                                <span>{tab.label}</span>
-                                <span className={`ml-1 px-2 py-0.5 rounded-lg text-[10px] ${activeTab === tab.id ? `bg-${tab.color}-100 text-${tab.color}-700` : 'bg-gray-100 text-gray-500'} font-black`}>
-                                    {items.filter(i => {
-                                        if (tab.id === 'triagem') return i.status === 'Devolução';
-                                        if (tab.id === 'lavanderia') return i.status === 'Na Lavanderia';
-                                        if (tab.id === 'atelier') return i.status === 'No Atelier';
-                                        return false;
-                                    }).length}
-                                </span>
-                            </button>
-                        ))}
-                    </div>
+                {/* Processing Hub (Right) */}
+                <div className="flex-1 flex flex-col bg-slate-50/30 min-h-0">
+                    {/* Tabs & Search */}
+                    <div className="px-5 py-3 bg-white border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+                        <div className="inline-flex items-center bg-slate-100/80 p-0.5 rounded-lg border border-slate-200/60 overflow-x-auto no-scrollbar">
+                            {tabs.map(tab => {
+                                const isActive = activeTab === tab.id;
+                                return (
+                                    <button
+                                        key={tab.id}
+                                        onClick={() => {
+                                            setActiveTab(tab.id);
+                                            setSelectedProcIds([]);
+                                        }}
+                                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-medium whitespace-nowrap transition-all ${
+                                            isActive
+                                                ? 'bg-white text-navy shadow-sm font-semibold'
+                                                : 'text-slate-500 hover:text-navy'
+                                        }`}
+                                    >
+                                        <span className="material-symbols-outlined text-[16px]">{tab.icon}</span>
+                                        <span>{tab.label}</span>
+                                        <span
+                                            className={`px-1.5 py-0.2 rounded text-[10.5px] tabular-nums font-semibold ${
+                                                isActive ? 'bg-slate-100 text-navy' : 'text-slate-400'
+                                            }`}
+                                        >
+                                            {tab.count}
+                                        </span>
+                                    </button>
+                                );
+                            })}
+                        </div>
 
-                    {/* Toolbar */}
-                    <div className="p-3 md:p-4 flex gap-3 bg-white border-b border-gray-100">
-                        <div className="relative flex-1">
-                            <span className="material-symbols-outlined absolute left-3 top-2 md:top-2.5 text-gray-400 text-lg md:text-xl">search</span>
+                        <div className="relative sm:w-56">
+                            <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-[16px]">
+                                search
+                            </span>
                             <input
                                 value={searchTerm}
                                 onChange={e => setSearchTerm(e.target.value)}
-                                placeholder="Buscar..."
-                                className="w-full pl-9 md:pl-10 pr-4 py-1.5 md:py-2 rounded-lg border border-gray-200 focus:ring-2 focus:ring-primary/20 outline-none text-xs md:text-sm"
+                                placeholder="Buscar peça..."
+                                className="w-full h-8 pl-8 pr-3 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white focus:border-slate-300 outline-none text-[12.5px] text-navy"
                             />
                         </div>
                     </div>
 
                     {/* Process List */}
-                    <div className="flex-1 overflow-y-auto px-4 md:px-6 pb-6 custom-scrollbar">
-                        <div className="grid grid-cols-1 gap-3">
-                            {processingItems.map(item => (
-                                <div key={item.id} className="bg-white p-3 md:p-4 rounded-xl border border-gray-200 shadow-sm flex flex-col gap-3 group">
-                                    <div className="flex gap-4 items-center">
-                                        <div className="size-16 md:size-20 rounded-2xl bg-cover bg-center border border-gray-100 shrink-0 shadow-sm" style={{ backgroundImage: `url('${item.img}')` }}></div>
-                                        <div className="flex-1 min-w-0">
-                                            <div className="flex items-center gap-2 mb-1">
-                                                <span className="px-2 py-0.5 rounded-lg text-[9px] font-black uppercase tracking-widest bg-gray-50 text-gray-400 border border-gray-100">
-                                                    #{item.id.slice(-4)}
+                    <div className="flex-1 overflow-y-auto p-5 space-y-2.5">
+                        {processingItems.length > 0 && (
+                            <div className="bg-white px-3.5 py-2.5 rounded-xl border border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
+                                <label className="inline-flex items-center gap-2 text-[12px] font-medium text-navy cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={
+                                            processingItems.length > 0 &&
+                                            processingItems.every(i => selectedProcIds.includes(i.id))
+                                        }
+                                        onChange={(e) => {
+                                            if (e.target.checked) {
+                                                setSelectedProcIds(processingItems.map(i => i.id));
+                                            } else {
+                                                setSelectedProcIds([]);
+                                            }
+                                        }}
+                                        className="size-4 rounded border-slate-300 text-navy focus:ring-navy cursor-pointer"
+                                    />
+                                    Selecionar todos ({processingItems.length})
+                                </label>
+
+                                {selectedProcIds.length > 0 && (
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        {activeTab === 'triagem' && (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleBulkProcessingMove('Na Lavanderia', 'cyan', 'Lavanderia')}
+                                                    className="h-7 px-2.5 rounded-md bg-cyan-50 text-cyan-800 border border-cyan-200 text-[11.5px] font-semibold hover:bg-cyan-100"
+                                                >
+                                                    Lavar ({selectedProcIds.length})
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleBulkProcessingMove('No Atelier', 'purple', 'Atelier')}
+                                                    className="h-7 px-2.5 rounded-md bg-purple-50 text-purple-800 border border-purple-200 text-[11.5px] font-semibold hover:bg-purple-100"
+                                                >
+                                                    Reparar ({selectedProcIds.length})
+                                                </button>
+                                            </>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() => handleBulkProcessingMove('Disponível', 'primary', 'Estoque')}
+                                            className="h-7 px-2.5 rounded-md bg-emerald-600 text-white text-[11.5px] font-semibold hover:bg-emerald-700"
+                                        >
+                                            Liberar Estoque ({selectedProcIds.length})
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                        {processingItems.length === 0 ? (
+                            <div className="h-full min-h-[240px] flex flex-col items-center justify-center text-slate-400 text-center">
+                                <span className="material-symbols-outlined text-[28px] text-slate-300 mb-2">
+                                    task_alt
+                                </span>
+                                <p className="text-[13px] font-medium text-slate-500">Tudo em dia por aqui</p>
+                                <p className="text-[11.5px] text-slate-400 mt-0.5">
+                                    Nenhuma peça nesta etapa no momento.
+                                </p>
+                            </div>
+                        ) : (
+                            processingItems.map(item => (
+                                <div
+                                    key={item.id}
+                                    className="bg-white p-3.5 rounded-xl border border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                                >
+                                    <div className="flex gap-3 items-center min-w-0">
+                                        <input
+                                            type="checkbox"
+                                            checked={selectedProcIds.includes(item.id)}
+                                            onChange={() =>
+                                                setSelectedProcIds(prev =>
+                                                    prev.includes(item.id)
+                                                        ? prev.filter(id => id !== item.id)
+                                                        : [...prev, item.id]
+                                                )
+                                            }
+                                            className="size-4 rounded border-slate-300 text-navy focus:ring-navy cursor-pointer shrink-0"
+                                        />
+                                        <div
+                                            className="size-12 rounded-lg bg-slate-100 bg-cover bg-center border border-slate-200 shrink-0"
+                                            style={{ backgroundImage: `url('${item.img}')` }}
+                                        />
+                                        <div className="min-w-0">
+                                            <div className="flex items-center gap-1.5">
+                                                <span className="text-[10.5px] font-medium text-slate-400 tabular-nums">
+                                                    #{item.code || item.id.slice(-4)}
                                                 </span>
+                                                <span className="text-slate-300">·</span>
+                                                <span className="text-[11px] font-medium text-slate-500">{item.status}</span>
                                             </div>
-                                            <p className="font-black text-navy text-base md:text-lg truncate">{item.name}</p>
-                                            <p className="text-[10px] md:text-xs text-gray-400 mt-1 flex items-center gap-1 font-bold">
-                                                <span className="material-symbols-outlined text-base">location_on</span>
-                                                {item.status}
-                                            </p>
+                                            <p className="text-[13.5px] font-semibold text-navy truncate mt-0.5">{item.name}</p>
                                         </div>
                                     </div>
 
-                                    {/* Action Buttons based on Tab */}
-                                    <div className="flex flex-wrap gap-2 w-full">
+                                    <div className="flex flex-wrap gap-1.5 shrink-0">
                                         {activeTab === 'triagem' && (
                                             <>
                                                 <button
                                                     onClick={() => handleMoveTo(item.id, 'Na Lavanderia', 'cyan', 'Lavanderia')}
-                                                    className="flex-1 min-w-[100px] px-3 py-3 bg-cyan-50 text-cyan-700 hover:bg-cyan-100 rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center justify-center gap-2 transition-all border border-cyan-100 active:scale-95"
-                                                    title="Enviar para Lavanderia"
+                                                    className="h-8 px-3 bg-cyan-50 text-cyan-800 hover:bg-cyan-100 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1.5 border border-cyan-200/70 transition-colors"
                                                 >
-                                                    <span className="material-symbols-outlined text-lg">local_laundry_service</span>
-                                                    <span>Lavar</span>
+                                                    <span className="material-symbols-outlined text-[15px]">local_laundry_service</span>
+                                                    Lavar
                                                 </button>
                                                 <button
                                                     onClick={() => handleMoveTo(item.id, 'No Atelier', 'purple', 'Atelier')}
-                                                    className="flex-1 min-w-[100px] px-3 py-3 bg-purple-50 text-purple-700 hover:bg-purple-100 rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center justify-center gap-2 transition-all border border-purple-100 active:scale-95"
-                                                    title="Enviar para Manutenção"
+                                                    className="h-8 px-3 bg-purple-50 text-purple-800 hover:bg-purple-100 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1.5 border border-purple-200/70 transition-colors"
                                                 >
-                                                    <span className="material-symbols-outlined text-lg">content_cut</span>
-                                                    <span>Reparar</span>
+                                                    <span className="material-symbols-outlined text-[15px]">content_cut</span>
+                                                    Reparar
                                                 </button>
                                                 <button
                                                     onClick={() => handleRestock(item.id)}
-                                                    className="flex-1 min-w-[100px] px-3 py-3 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center justify-center gap-2 transition-all border border-emerald-100 active:scale-95"
-                                                    title="Devolver ao Estoque"
+                                                    className="h-8 px-3 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1.5 border border-emerald-200/70 transition-colors"
                                                 >
-                                                    <span className="material-symbols-outlined text-lg">check_circle</span>
-                                                    <span>Liberar</span>
+                                                    <span className="material-symbols-outlined text-[15px]">check_circle</span>
+                                                    Liberar
                                                 </button>
                                             </>
                                         )}
@@ -392,9 +638,9 @@ export default function Logistics() {
                                         {activeTab === 'lavanderia' && (
                                             <button
                                                 onClick={() => handleRestock(item.id)}
-                                                className="w-full px-4 py-3.5 bg-emerald-500 text-white hover:bg-emerald-600 rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center justify-center gap-2 transition-all shadow-lg shadow-emerald-500/20 active:scale-95"
+                                                className="h-8 px-3.5 bg-emerald-600 text-white hover:bg-emerald-700 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors"
                                             >
-                                                <span className="material-symbols-outlined text-lg">dry_cleaning</span>
+                                                <span className="material-symbols-outlined text-[16px]">dry_cleaning</span>
                                                 Pronto / Limpo
                                             </button>
                                         )}
@@ -402,22 +648,16 @@ export default function Logistics() {
                                         {activeTab === 'atelier' && (
                                             <button
                                                 onClick={() => handleRestock(item.id)}
-                                                className="w-full px-4 py-3.5 bg-purple-500 text-white hover:bg-purple-600 rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center justify-center gap-2 transition-all shadow-lg shadow-purple-500/20 active:scale-95"
+                                                className="h-8 px-3.5 bg-navy text-white hover:bg-slate-800 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors"
                                             >
-                                                <span className="material-symbols-outlined text-lg">check_circle</span>
+                                                <span className="material-symbols-outlined text-[16px]">check_circle</span>
                                                 Pronto / Reparado
                                             </button>
                                         )}
                                     </div>
                                 </div>
-                            ))}
-                            {processingItems.length === 0 && (
-                                <div className="py-12 flex flex-col items-center justify-center text-gray-400 opacity-60">
-                                    <span className="material-symbols-outlined text-4xl mb-2">task_alt</span>
-                                    <p className="text-sm font-medium">Tudo limpo por aqui!</p>
-                                </div>
-                            )}
-                        </div>
+                            ))
+                        )}
                     </div>
                 </div>
             </div>

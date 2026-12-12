@@ -2,10 +2,12 @@ import React, { useState } from 'react';
 import { useApp } from '../contexts/AppContext';
 import { Employee } from '../types';
 import { useToast } from '../contexts/ToastContext';
+import { usePrivacy } from '../contexts/PrivacyContext';
 
 export default function Team() {
     const { employees, updateEmployee, deleteEmployee, profile: currentUserProfile } = useApp();
     const { showToast } = useToast();
+    const { maskSensitive } = usePrivacy();
     const [loading, setLoading] = useState<string | null>(null);
 
     const pendingUsers = employees.filter(e => e.role === 'pending');
@@ -38,14 +40,13 @@ export default function Team() {
         }
     };
 
-    // Helper to get role color
     const getRoleColor = (role: string) => {
         switch (role) {
-            case 'admin': return 'bg-purple-100 text-purple-700';
-            case 'gerente': return 'bg-blue-100 text-blue-700';
-            case 'vendedor': return 'bg-green-100 text-green-700';
-            case 'pending': return 'bg-yellow-100 text-yellow-700';
-            default: return 'bg-gray-100 text-gray-700';
+            case 'admin': return 'bg-purple-50 text-purple-700';
+            case 'gerente': return 'bg-blue-50 text-blue-700';
+            case 'vendedor': return 'bg-emerald-50 text-emerald-700';
+            case 'pending': return 'bg-amber-50 text-amber-700';
+            default: return 'bg-slate-100 text-slate-700';
         }
     };
 
@@ -60,53 +61,56 @@ export default function Team() {
     };
 
     return (
-        <div className="flex flex-col gap-6 md:gap-8 pb-10">
-            <div className="flex flex-wrap justify-between items-end gap-4">
+        <div className="w-full flex flex-col gap-5 pb-10 animate-in fade-in duration-500">
+            <div className="flex flex-wrap justify-between items-end gap-3">
                 <div>
-                    <h1 className="text-navy text-2xl md:text-3xl font-black leading-tight tracking-tight">Equipe</h1>
-                    <p className="text-gray-500 text-xs md:text-sm">Gerencie acessos e permissões do sistema.</p>
+                    <h1 className="text-xl font-bold tracking-tight text-navy">Equipe</h1>
+                    <p className="text-[13px] text-slate-500 mt-0.5">
+                        Gestão de colaboradores, aprovações e níveis de acesso
+                    </p>
                 </div>
             </div>
 
             {/* Pending Requests Section */}
             {pendingUsers.length > 0 && (
-                <div className="bg-orange-50/50 border border-orange-100 rounded-xl p-4 md:p-6 animate-in slide-in-from-top-4">
-                    <div className="flex items-center gap-2 md:gap-3 mb-3 md:mb-4">
-                        <div className="size-7 md:size-8 bg-orange-100 text-orange-600 rounded-lg flex items-center justify-center">
-                            <span className="material-symbols-outlined text-base md:text-lg">person_add</span>
-                        </div>
-                        <h3 className="font-bold text-navy text-base md:text-lg">Solicitações de Acesso ({pendingUsers.length})</h3>
+                <div className="bg-amber-50/50 border border-amber-200/70 rounded-xl p-4 space-y-3">
+                    <div className="flex items-center gap-2">
+                        <span className="material-symbols-outlined text-[18px] text-amber-600">person_add</span>
+                        <h3 className="font-semibold text-navy text-[13.5px]">
+                            Solicitações de acesso ({pendingUsers.length})
+                        </h3>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 md:gap-4">
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                         {pendingUsers.map(user => (
-                            <div key={user.id} className="bg-white p-3 md:p-4 rounded-xl border border-orange-200 shadow-sm flex flex-col gap-3">
+                            <div key={user.id} className="bg-white p-3.5 rounded-xl border border-amber-200/70 flex flex-col gap-3">
                                 <div className="flex items-center gap-3">
-                                    <div className="size-9 md:size-10 rounded-full bg-navy text-white flex items-center justify-center font-bold text-xs uppercase">
-                                        {user.name.substring(0, 2)}
+                                    <div className="size-9 rounded-lg bg-navy text-white flex items-center justify-center font-semibold text-[11px] uppercase shrink-0">
+                                        {(user.name || 'US').substring(0, 2)}
                                     </div>
                                     <div className="min-w-0">
-                                        <p className="font-bold text-navy text-sm truncate">{user.name}</p>
-                                        <p className="text-[10px] md:text-xs text-gray-500 truncate">{user.email}</p>
+                                        <p className="font-semibold text-navy text-[13px] truncate">{user.name || 'Usuário'}</p>
+                                        <p className="text-[11.5px] text-slate-400 truncate">
+                                            {maskSensitive(user.email, '••••••@••••')}
+                                        </p>
                                     </div>
                                 </div>
-                                <div className="flex gap-2 mt-auto">
+                                <div className="flex gap-2">
                                     <button
                                         onClick={() => handleRoleChange(user, 'vendedor')}
                                         disabled={loading === user.id}
-                                        className="flex-1 bg-primary text-white text-[10px] md:text-xs font-bold py-2 md:py-2.5 rounded-lg hover:bg-primary-dark transition-colors flex items-center justify-center gap-1"
+                                        className="flex-1 h-8 bg-navy text-white text-[12px] font-semibold rounded-lg hover:bg-slate-800 transition-colors flex items-center justify-center gap-1"
                                     >
-                                        <span className="material-symbols-outlined text-sm md:text-[16px]">check</span>
-                                        <span className="hidden sm:inline">Aprovar (Vendedor)</span>
-                                        <span className="sm:hidden">Aprovar</span>
+                                        <span className="material-symbols-outlined text-[15px]">check</span>
+                                        <span>Aprovar (Vendedor)</span>
                                     </button>
                                     <button
                                         onClick={() => handleDelete(user.id)}
                                         disabled={loading === user.id}
-                                        className="size-8 bg-red-50 text-red-500 rounded-lg hover:bg-red-100 flex items-center justify-center transition-colors"
+                                        className="size-8 border border-slate-200 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg flex items-center justify-center transition-colors"
                                         title="Recusar"
                                     >
-                                        <span className="material-symbols-outlined text-[18px]">close</span>
+                                        <span className="material-symbols-outlined text-[17px]">close</span>
                                     </button>
                                 </div>
                             </div>
@@ -116,16 +120,21 @@ export default function Team() {
             )}
 
             {/* Active List */}
-            <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
-                <div className="p-4 md:p-6 border-b border-gray-100 flex items-center gap-2">
-                    <span className="material-symbols-outlined text-gray-400 text-xl md:text-2xl">group</span>
-                    <h3 className="font-bold text-navy text-sm md:text-base">Membros Ativos</h3>
+            <div className="bg-white rounded-xl border border-slate-200/80 overflow-hidden">
+                <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                        <span className="material-symbols-outlined text-slate-400 text-[18px]">group</span>
+                        <h3 className="font-semibold text-navy text-[14px]">Membros ativos</h3>
+                    </div>
+                    <span className="text-[11.5px] text-slate-400 tabular-nums">
+                        {activeUsers.length} {activeUsers.length === 1 ? 'membro' : 'membros'}
+                    </span>
                 </div>
 
                 {/* Mobile Card View */}
-                <div className="md:hidden divide-y divide-gray-100">
+                <div className="md:hidden divide-y divide-slate-100">
                     {activeUsers.length === 0 ? (
-                        <div className="p-8 text-center text-gray-400 text-sm">
+                        <div className="p-8 text-center text-slate-400 text-[13px]">
                             Nenhum colaborador ativo encontrado.
                         </div>
                     ) : (
@@ -133,37 +142,41 @@ export default function Team() {
                             <div key={employee.id} className="p-4 space-y-3">
                                 <div className="flex items-center gap-3">
                                     {employee.avatar ? (
-                                        <div className="size-12 rounded-full bg-cover bg-center border border-gray-200" style={{ backgroundImage: `url('${employee.avatar}')` }}></div>
+                                        <div
+                                            className="size-10 rounded-lg bg-cover bg-center border border-slate-200 shrink-0"
+                                            style={{ backgroundImage: `url('${employee.avatar}')` }}
+                                        />
                                     ) : (
-                                        <div className="size-12 rounded-full bg-navy text-white flex items-center justify-center font-bold text-sm border border-gray-200 uppercase">
-                                            {employee.name.substring(0, 2)}
+                                        <div className="size-10 rounded-lg bg-navy text-white flex items-center justify-center font-semibold text-xs uppercase shrink-0">
+                                            {(employee.name || 'US').substring(0, 2)}
                                         </div>
                                     )}
                                     <div className="flex-1 min-w-0">
-                                        <div className="flex items-center gap-2">
-                                            <p className="font-bold text-navy text-sm truncate">{employee.name}</p>
+                                        <div className="flex items-center gap-1.5">
+                                            <p className="font-semibold text-navy text-[13px] truncate">{employee.name || 'Usuário'}</p>
                                             {currentUserProfile?.id === employee.id && (
-                                                <span className="text-[9px] bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded font-bold">VOCÊ</span>
+                                                <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded font-semibold">
+                                                    Você
+                                                </span>
                                             )}
                                         </div>
-                                        <p className="text-xs text-gray-500 truncate">{employee.email}</p>
+                                        <p className="text-[11.5px] text-slate-400 truncate">
+                                            {maskSensitive(employee.email, '••••••@••••')}
+                                        </p>
                                         <div className="flex items-center gap-2 mt-1">
-                                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${getRoleColor(employee.role)}`}>
+                                            <span className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium ${getRoleColor(employee.role)}`}>
                                                 {getRoleLabel(employee.role)}
-                                            </span>
-                                            <span className="text-[10px] text-gray-400">
-                                                Desde {new Date(employee.admissionDate).toLocaleDateString('pt-BR', { month: 'short', year: 'numeric' })}
                                             </span>
                                         </div>
                                     </div>
                                 </div>
                                 {currentUserProfile?.id !== employee.id && (
-                                    <div className="flex items-center gap-2 pt-2 border-t border-gray-100">
+                                    <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
                                         <select
                                             value={employee.role}
                                             disabled={loading === employee.id}
                                             onChange={(e) => handleRoleChange(employee, e.target.value)}
-                                            className="flex-1 text-xs border border-gray-200 rounded-lg p-2 bg-white text-gray-700 outline-none focus:border-primary cursor-pointer"
+                                            className="flex-1 h-8 text-[12px] border border-slate-200 rounded-lg px-2 bg-white text-slate-700 outline-none cursor-pointer"
                                         >
                                             <option value="pending">Pendente</option>
                                             <option value="vendedor">Vendedor</option>
@@ -173,10 +186,10 @@ export default function Team() {
                                         <button
                                             onClick={() => handleDelete(employee.id)}
                                             disabled={loading === employee.id}
-                                            className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                                            className="size-8 flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
                                             title="Remover"
                                         >
-                                            <span className="material-symbols-outlined text-xl">delete</span>
+                                            <span className="material-symbols-outlined text-[18px]">delete</span>
                                         </button>
                                     </div>
                                 )}
@@ -189,60 +202,67 @@ export default function Team() {
                 <div className="hidden md:block overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                         <thead>
-                            <tr className="bg-gray-50/50 border-b border-gray-100 text-xs uppercase tracking-wider text-gray-500">
-                                <th className="p-4 font-bold">Colaborador</th>
-                                <th className="p-4 font-bold">Email</th>
-                                <th className="p-4 font-bold">Função</th>
-                                <th className="p-4 font-bold">Data de Início</th>
-                                <th className="p-4 font-bold text-right">Ações</th>
+                            <tr className="bg-slate-50/70 border-b border-slate-200/80 text-[11px] uppercase tracking-wider text-slate-400">
+                                <th className="py-2.5 px-4 font-semibold">Colaborador</th>
+                                <th className="py-2.5 px-4 font-semibold">Email</th>
+                                <th className="py-2.5 px-4 font-semibold">Função</th>
+                                <th className="py-2.5 px-4 font-semibold">Data de início</th>
+                                <th className="py-2.5 px-4 font-semibold text-right">Ações</th>
                             </tr>
                         </thead>
-                        <tbody className="divide-y divide-gray-50">
+                        <tbody className="divide-y divide-slate-100">
                             {activeUsers.length === 0 ? (
                                 <tr>
-                                    <td colSpan={5} className="p-8 text-center text-gray-400">
+                                    <td colSpan={5} className="p-8 text-center text-slate-400 text-[13px]">
                                         Nenhum colaborador ativo encontrado.
                                     </td>
                                 </tr>
                             ) : (
                                 activeUsers.map((employee) => (
-                                    <tr key={employee.id} className="hover:bg-gray-50/50 transition-colors group">
-                                        <td className="p-4">
+                                    <tr key={employee.id} className="hover:bg-slate-50/70 transition-colors">
+                                        <td className="py-3 px-4">
                                             <div className="flex items-center gap-3">
                                                 {employee.avatar ? (
-                                                    <div className="size-10 rounded-full bg-cover bg-center border border-gray-200" style={{ backgroundImage: `url('${employee.avatar}')` }}></div>
+                                                    <div
+                                                        className="size-9 rounded-lg bg-cover bg-center border border-slate-200 shrink-0"
+                                                        style={{ backgroundImage: `url('${employee.avatar}')` }}
+                                                    />
                                                 ) : (
-                                                    <div className="size-10 rounded-full bg-navy text-white flex items-center justify-center font-bold text-xs border border-gray-200 uppercase">
-                                                        {employee.name.substring(0, 2)}
+                                                    <div className="size-9 rounded-lg bg-navy text-white flex items-center justify-center font-semibold text-[11px] uppercase shrink-0">
+                                                        {(employee.name || 'US').substring(0, 2)}
                                                     </div>
                                                 )}
-                                                <div>
-                                                    <p className="font-bold text-navy text-sm">{employee.name}</p>
+                                                <div className="flex items-center gap-2">
+                                                    <p className="font-semibold text-navy text-[13px]">{employee.name || 'Usuário'}</p>
                                                     {currentUserProfile?.id === employee.id && (
-                                                        <span className="text-[10px] bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded font-bold">VOCÊ</span>
+                                                        <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded font-semibold">
+                                                            Você
+                                                        </span>
                                                     )}
                                                 </div>
                                             </div>
                                         </td>
-                                        <td className="p-4 text-sm text-gray-600">{employee.email}</td>
-                                        <td className="p-4">
-                                            <div className="flex items-center gap-2">
-                                                <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${getRoleColor(employee.role)}`}>
-                                                    {getRoleLabel(employee.role)}
-                                                </span>
-                                            </div>
+                                        <td className="py-3 px-4 text-[12.5px] text-slate-600">
+                                            {maskSensitive(employee.email, '••••••@••••')}
                                         </td>
-                                        <td className="p-4 text-sm text-gray-500">
-                                            {new Date(employee.admissionDate).toLocaleDateString('pt-BR')}
+                                        <td className="py-3 px-4">
+                                            <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${getRoleColor(employee.role)}`}>
+                                                {getRoleLabel(employee.role)}
+                                            </span>
                                         </td>
-                                        <td className="p-4 text-right">
+                                        <td className="py-3 px-4 text-[12.5px] text-slate-500 tabular-nums">
+                                            {employee.admissionDate && !isNaN(new Date(employee.admissionDate).getTime())
+                                                ? new Date(employee.admissionDate).toLocaleDateString('pt-BR')
+                                                : '-'}
+                                        </td>
+                                        <td className="py-3 px-4 text-right">
                                             {currentUserProfile?.id !== employee.id && (
-                                                <div className="flex items-center justify-end gap-2 opacity-50 group-hover:opacity-100 transition-opacity">
+                                                <div className="inline-flex items-center justify-end gap-2">
                                                     <select
                                                         value={employee.role}
                                                         disabled={loading === employee.id}
                                                         onChange={(e) => handleRoleChange(employee, e.target.value)}
-                                                        className="text-xs border border-gray-200 rounded-lg p-1.5 bg-white text-gray-700 outline-none focus:border-primary cursor-pointer hover:border-gray-300 transition-colors"
+                                                        className="h-8 text-[12px] border border-slate-200 rounded-lg px-2 bg-white text-slate-700 outline-none cursor-pointer hover:border-slate-300 transition-colors"
                                                     >
                                                         <option value="pending">Pendente</option>
                                                         <option value="vendedor">Vendedor</option>
@@ -253,10 +273,10 @@ export default function Team() {
                                                     <button
                                                         onClick={() => handleDelete(employee.id)}
                                                         disabled={loading === employee.id}
-                                                        className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                                                        className="size-7 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-md inline-flex items-center justify-center transition-colors"
                                                         title="Remover"
                                                     >
-                                                        <span className="material-symbols-outlined text-[20px]">delete</span>
+                                                        <span className="material-symbols-outlined text-[17px]">delete</span>
                                                     </button>
                                                 </div>
                                             )}
